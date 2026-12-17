@@ -1,0 +1,41 @@
+feature,area,priority,original,clone,notes
+First-person voxel plot (16x16 m x 400 m) you dig through,dig,must,yes,yes,3D chunk-meshed voxels; Blender models for everything else
+Capybara movement: walk climb and fall in the shaft,dig,must,yes,yes,
+Dig a tile in the facing direction with hardness by layer,dig,must,yes,yes,
+Finds drop from tiles into the bag,dig,must,yes,yes,
+Bag carry limit that forces trips to the surface,economy,must,yes,yes,
+Depth layers with distinct tiles and look,dig,must,yes,yes,mud clay roots gravel fossils river bedrock
+Tiles too hard until the tool tier is high enough,progression,must,yes,yes,the depth gate
+Trading stall: sell finds for yuzu,economy,must,yes,yes,
+Buy tool upgrades with yuzu,progression,must,yes,yes,dig power bag stamina light
+HUD with depth bag yuzu and stamina,ui,must,yes,yes,
+Title screen and pause menu,ui,must,yes,yes,
+Save and load (autosave on surfacing),system,must,yes,yes,
+Reach the warm spring and see the ending,goal,must,yes,yes,original ending: the spa opens
+Settings: volume resolution fullscreen,system,must,yes,yes,plus mouse sensitivity and invert-Y
+Head-riders recruited at the perch,riders,should,yes,yes,
+Rider perks (spot finds / carry / shield / float),riders,should,yes,yes,
+Water pockets that flood the shaft,water,should,yes,yes,
+Swimming up flooded shafts,water,should,yes,yes,
+Clay plugs to block water,water,should,yes,yes,
+Cave-in hazard on loose tiles,dig,should,yes,yes,
+Field journal of discovered finds,ui,should,yes,yes,
+Three save slots,system,should,yes,yes,
+Key rebinding and gamepad,system,should,yes,yes,
+Music and ambience per layer,audio,should,yes,yes,
+Bath site that builds up in stages on the surface,goal,could,yes,yes,
+Post-game: visitors in the spa,goal,could,yes,yes,
+Rare finds with journal lore,dig,could,yes,yes,
+Day/night tint on the surface,surface,could,yes,yes,10-minute day/dusk cycle on the surface; night in the ending
+Localisation (ES and EN),system,could,yes,yes,
+Second rider seat as an upgrade,riders,could,yes,yes,
+Stats screen (time / depth / yuzu earned),ui,could,yes,yes,
+Steam Achievements,platform,could,yes,skip,needs Steamworks; user sets up later
+Steam Cloud saves,platform,could,yes,skip,needs Steamworks; user sets up later
+Reference game's story / secret / upgrade list / numbers,content,could,yes,skip,owned by the reference game; this game has its own
+Upgrades that change play: wide claws (plus/3x3) / keen whiskers / climbing paws / remote-sell basket,progression,must,no,yes,F1 upgrades theme 23 reviews
+Hidden burrow chambers with chests and lore,dig,must,no,yes,F2 discovery theme
+Post-game: keep digging + spa decoration shop,goal,should,no,yes,F3 content/ending themes
+Movement feel: accel sprint coyote step-up landing; dig juice,dig,must,no,yes,F4 controls theme
+In-game achievements from the first run,ui,should,no,yes,F5 achievements theme
+"Graphics: AO, water shader, wind foliage, clouds, particles",surface,must,no,yes,F6 user brief

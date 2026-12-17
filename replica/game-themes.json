@@ -1,0 +1,185 @@
+{
+ "_about": "Themes reviews.py sorts feedback into. Patterns are Python regular expressions, matched case-insensitively against the review text. kind is complaint (something users hate) or request (something users want that is missing). Edit freely: add the app category's own words (for a booking app: double booking, time zone, no-show).",
+ "request_patterns": [
+  "\\bi wish\\b",
+  "\\bplease add\\b",
+  "\\bwould be (nice|great|good|helpful)\\b",
+  "\\bwould love\\b",
+  "\\bneeds? (a|an|the|to|more)\\b",
+  "\\bno way to\\b",
+  "\\bthere'?s no (way|option)\\b",
+  "\\b(can'?t|cannot|unable to) (even )?(add|change|edit|set|choose|export|import|customi[sz]e|connect|undo|delete|turn off)\\b",
+  "\\b(missing|lacks|lacking)\\b",
+  "\\bdoesn'?t (have|support|let|allow)\\b",
+  "\\bif only\\b",
+  "\\bfeature request\\b",
+  "\\bwhy (can'?t|isn'?t|doesn'?t)\\b"
+ ],
+ "themes": [
+  {
+   "id": "short",
+   "label": "Too short / not enough content",
+   "kind": "complaint",
+   "patterns": [
+    "\\bshort\\b",
+    "\\bcontent\\b",
+    "\\b(1|2|one|two|75|90) (hours?|minutes)\\b",
+    "\\bnot (much|enough) (to|in)\\b",
+    "\\bless than 2 hours\\b",
+    "\\bdone after\\b",
+    "\\bbeat (it|the game)\\b",
+    "\\bquick session\\b",
+    "\\bonce and done\\b"
+   ]
+  },
+  {
+   "id": "ending",
+   "label": "Ending is abrupt, off-tone or a genre switch",
+   "kind": "complaint",
+   "patterns": [
+    "\\bending\\b",
+    "\\bend(s|ed)? abruptly\\b",
+    "\\bgenre\\b",
+    "\\bmoles?\\b",
+    "\\bstealth\\b",
+    "\\bgotcha\\b",
+    "\\btwist\\b",
+    "\\bjumpscare",
+    "\\bat the end\\b"
+   ]
+  },
+  {
+   "id": "upgrades",
+   "label": "Upgrades are few, shallow or don't change play",
+   "kind": "complaint",
+   "patterns": [
+    "\\bupgrades?\\b",
+    "\\bprogression\\b",
+    "\\bmaxed\\b",
+    "\\bsnowball"
+   ]
+  },
+  {
+   "id": "clicking",
+   "label": "Click-per-scoop digging hurts (RSI, tedious clicking)",
+   "kind": "complaint",
+   "patterns": [
+    "\\bclick",
+    "\\btendinitis\\b",
+    "\\bRSI\\b",
+    "\\bautoclicker\\b",
+    "\\bhold (down )?the (mouse )?button\\b",
+    "\\bhammering\\b"
+   ]
+  },
+  {
+   "id": "repetitive",
+   "label": "Repetitive loop that never evolves",
+   "kind": "complaint",
+   "patterns": [
+    "\\brepetitive\\b",
+    "\\bboring\\b",
+    "\\bdull\\b",
+    "\\bmonoton",
+    "\\bchore\\b",
+    "\\bgrind",
+    "\\bstale\\b",
+    "\\blinear\\b",
+    "\\bevolve",
+    "\\bshallow\\b",
+    "\\bsame\\b"
+   ]
+  },
+  {
+   "id": "discovery",
+   "label": "Nothing interesting to find underground",
+   "kind": "complaint",
+   "patterns": [
+    "\\binteresting points\\b",
+    "\\bsecrets?\\b",
+    "\\bdiscover",
+    "\\bunderwhelming loot\\b",
+    "\\brewards? you find\\b",
+    "\\bspecial ore\\b",
+    "\\bevents?\\b",
+    "\\bmystery\\b",
+    "\\bnothing interesting\\b"
+   ]
+  },
+  {
+   "id": "controls",
+   "label": "Clunky controls, movement and feel",
+   "kind": "complaint",
+   "patterns": [
+    "\\bclunky\\b",
+    "\\bcontrols?\\b",
+    "\\bcaught on ledges\\b",
+    "\\bsatisf",
+    "\\bsounds?\\b",
+    "\\bUX\\b",
+    "\\bunpolished\\b"
+   ]
+  },
+  {
+   "id": "achievements",
+   "label": "Achievements locked behind a replay",
+   "kind": "complaint",
+   "patterns": [
+    "\\bachievements?\\b"
+   ]
+  },
+  {
+   "id": "saves",
+   "label": "Only one save slot / losing progress",
+   "kind": "complaint",
+   "patterns": [
+    "\\bsave (slot|file)s?\\b",
+    "\\bone save\\b",
+    "\\blost everything\\b",
+    "\\blose (your|everything)\\b",
+    "\\bfell asleep\\b"
+   ]
+  },
+  {
+   "id": "multiplayer",
+   "label": "Co-op sold separately",
+   "kind": "complaint",
+   "patterns": [
+    "\\bmultiplayer\\b",
+    "\\bco-?op\\b"
+   ]
+  },
+  {
+   "id": "req_more",
+   "label": "Wants more depth, ores, upgrades, places",
+   "kind": "request",
+   "patterns": [
+    "\\bmore (ores|upgrades|to dig|content|secrets|things|variation)\\b",
+    "\\bkeep digging\\b",
+    "\\binfinite\\b",
+    "\\bdig farther\\b",
+    "\\bdeeper\\b"
+   ]
+  },
+  {
+   "id": "req_keys",
+   "label": "Wants key rebinding and hold-to-dig",
+   "kind": "request",
+   "patterns": [
+    "\\bkeybind",
+    "\\bhold (down )?the (mouse )?button\\b"
+   ]
+  },
+  {
+   "id": "req_ending",
+   "label": "Wants a relaxing, digging-based ending",
+   "kind": "request",
+   "patterns": [
+    "\\banother ending\\b",
+    "\\bkept to just digging\\b",
+    "\\bhole just being deeper\\b",
+    "\\babout digging and relaxing\\b"
+   ]
+  }
+ ]
+}

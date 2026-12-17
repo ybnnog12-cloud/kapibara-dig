@@ -1,0 +1,12 @@
+# Godot cache (rebuilt on import)
+.godot/
+*.tmp
+# builds and big zips (over GitHub's 100 MB file limit); releases go elsewhere
+build/
+# Python caches from the Blender tools
+__pycache__/
+*.pyc
+# local editor / OS files
+.DS_Store
+*.swp
+override.cfg

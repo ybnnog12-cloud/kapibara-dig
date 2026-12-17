@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kapibara Dig save file",
+  "type": "object",
+  "required": ["version", "slot", "seed", "yuzu", "bag", "upgrades", "riders_owned", "riders_seated", "journal", "dug", "player"],
+  "properties": {
+    "version": {"type": "integer", "minimum": 1},
+    "slot": {"type": "integer", "minimum": 1, "maximum": 3},
+    "created_at": {"type": "string"},
+    "updated_at": {"type": "string"},
+    "playtime_s": {"type": "number", "minimum": 0},
+    "seed": {"type": "integer"},
+    "depth_record": {"type": "integer", "minimum": 0},
+    "yuzu": {"type": "integer", "minimum": 0},
+    "bag": {"type": "array", "items": {"type": "object", "required": ["id", "n"], "properties": {"id": {"type": "string"}, "n": {"type": "integer", "minimum": 1}}}},
+    "upgrades": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "riders_owned": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "riders_seated": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 2},
+    "journal": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "bath_stage": {"type": "integer", "minimum": 0, "maximum": 3},
+    "dug": {"type": "array", "items": {"type": "integer"}, "description": "cell indices (y * WIDTH + x) of tiles changed from generation; value pairs [index, tile_id] flattened"},
+    "player": {"type": "object", "required": ["x", "y"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
+    "finished": {"type": "boolean"}
+  }
+}
