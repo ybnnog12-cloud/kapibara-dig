@@ -144,6 +144,7 @@ func climb_speed() -> float:
 ## while rounded edges and inner corners now push back where you see them.
 const SOLID_ISO := 0.5
 const RING := 0.22
+const FEET_RING := 0.35     # feet ring radius as a fraction of RING
 var _nb := PackedByteArray()
 var _nb_key := Vector3i(-99999, 0, 0)
 var _nb_any := false
@@ -183,9 +184,12 @@ func _overlaps(p: Vector3) -> bool:
 			else:
 				var a := k * TAU / 8.0
 				_ring_pts.append(Vector3(cos(a) * RING, 0.0, sin(a) * RING))
+	# feet are a narrow ring (so Kapi stands on the floor she sees, not floating over its rounded edges);
+	# the body and head use the full ring to keep the eye away from walls
 	for hy: float in [-HALF.y + 0.03, 0.0, HALF.y - 0.05]:
+		var k := FEET_RING if hy < 0.0 else 1.0
 		for o: Vector3 in _ring_pts:
-			if _nb_density(p.x + o.x, p.y + hy, p.z + o.z, bx, br, bz) > SOLID_ISO + 0.002:
+			if _nb_density(p.x + o.x * k, p.y + hy, p.z + o.z * k, bx, br, bz) > SOLID_ISO + 0.002:
 				return true
 	return false
 
