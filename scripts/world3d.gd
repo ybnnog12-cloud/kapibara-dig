@@ -167,26 +167,16 @@ func solid_at(x: int, r: int, z: int) -> bool:
 
 # ---------------- meshing ----------------
 
-const FACES := [
-	# normal, 4 corners (unit cube, y up), shade
-	[Vector3i(1, 0, 0), [Vector3(1, 0, 1), Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(1, 1, 1)], 0.8],
-	[Vector3i(-1, 0, 0), [Vector3(0, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 1), Vector3(0, 1, 0)], 0.8],
-	[Vector3i(0, 1, 0), [Vector3(0, 1, 1), Vector3(1, 1, 1), Vector3(1, 1, 0), Vector3(0, 1, 0)], 1.0],
-	[Vector3i(0, -1, 0), [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 1), Vector3(0, 0, 1)], 0.55],
-	[Vector3i(0, 0, 1), [Vector3(0, 0, 1), Vector3(1, 0, 1), Vector3(1, 1, 1), Vector3(0, 1, 1)], 0.7],
-	[Vector3i(0, 0, -1), [Vector3(1, 0, 0), Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0)], 0.7],
-]
-
-
 func _chunk_of(x: int, r: int, z: int) -> Vector3i:
 	return Vector3i(floori(float(x) / CH), floori(float(r) / CH), floori(float(z) / CH))
 
 
 func mark_dirty_cell(x: int, r: int, z: int) -> void:
-	# smoothing reaches 3 cells, so neighbouring chunks within that radius change too
-	for dy: int in [-3, 0, 3]:
-		for dz: int in [-3, 0, 3]:
-			for dx: int in [-3, 0, 3]:
+	# a vertex depends on the cells up to 2 away (its cube, occlusion, normal stencil),
+	# so neighbouring chunks within that radius change too
+	for dy: int in [-2, 0, 2]:
+		for dz: int in [-2, 0, 2]:
+			for dx: int in [-2, 0, 2]:
 				var c := _chunk_of(x + dx, r + dy, z + dz)
 				if c.x >= 0 and c.z >= 0 and c.x * CH < grid.p and c.z * CH < grid.p and c.y >= 0 and c.y * CH < grid.depth:
 					dirty[c] = true
@@ -198,80 +188,109 @@ func refresh_indices(changed: PackedInt32Array) -> void:
 		mark_dirty_cell(c.x, c.y, c.z)
 
 
-func _variant(x: int, r: int, z: int) -> int:
-	return int(absi(x * 73856093 ^ r * 19349663 ^ z * 83492791)) % Art.VARIANTS
-
-
-# Smooth organic terrain: a surface net over the voxel grid. Each dual cube (between 8 cell centres)
-# that straddles solid/air gets one vertex; every solid/air face becomes a quad joining the 4 cubes
-# around it. Vertices are then relaxed toward neighbours facing the same way (so thin walls never
-# collapse), pushed by noise underground, and shaded with a soft occlusion term. Floors stay flat
-# at the cell boundary, so what you see matches what the player collides with.
-const PAD := 4
+# Smooth organic terrain: a surface net over the voxel grid, drawn ON the collision surface.
+# The player collides with a smooth "solidness" field (trilinear over cell centres, iso 0.5); the
+# mesh follows that same iso-surface. Each dual cube (between 8 cell centres) that straddles
+# solid/air gets one vertex, projected onto the iso inside its cube; every solid/air face becomes a
+# quad joining the 4 cubes around it. A coarse quad alone cuts corners: in a 1-cell tunnel its
+# edges run up to 0.35 m in front of the real surface (you could walk "behind" the drawn dead end
+# and see the sky), so faces are split where needed: the face centre lies exactly on the iso, and
+# a quad edge whose middle strays from it gets a midpoint projected back on it. Underground the
+# surface is then pushed a little INTO the ground by noise (organic bumps that never stand in front
+# of what you collide with), with normals that follow the bumps.
+const PAD := 3
 const SB := CH + 2 * PAD
+const ISO_TOL := 0.025         # how far (in solidness) a quad edge may stray before it is split
+const BUMP_WALL := 0.13        # noise depth on walls and ceilings (m)
+const BUMP_FLOOR := 0.035      # ...and on floors, so feet stay on the drawn ground
 const CUBE_EDGES: Array[Vector2i] = [Vector2i(0, 1), Vector2i(2, 3), Vector2i(4, 5), Vector2i(6, 7),
 	Vector2i(0, 2), Vector2i(1, 3), Vector2i(4, 6), Vector2i(5, 7),
 	Vector2i(0, 4), Vector2i(1, 5), Vector2i(2, 6), Vector2i(3, 7)]
-var _sb := PackedByteArray()
-var _tb := PackedByteArray()        # tile type of every block cell (solid ones)
-var _f_l := PackedInt32Array()      # final vertex material layer
-var _raw_p := PackedVector3Array()
-var _raw_n := PackedVector3Array()
-var _raw_s := PackedByteArray()      # 0 unknown, 1 no vertex, 2 vertex
-var _s1_p := PackedVector3Array()
-var _s1_n := PackedVector3Array()
-var _s1_s := PackedByteArray()
-var _f_p := PackedVector3Array()
-var _f_n := PackedVector3Array()
-var _f_a := PackedFloat32Array()
-var _f_s := PackedByteArray()
+var _sb := PackedByteArray()        # 1 = solid, per buffer cell
+var _tb := PackedByteArray()        # tile type of every buffer cell
+var _cid := PackedInt32Array()      # dual cube -> first point index (-1 unknown, -2 no vertex); one per solid group
+var _cmask := PackedInt32Array()    # dual cube -> its corner pattern, once it has points
+var _mid: Dictionary = {}           # quad edge (corner pair) -> midpoint index (-2 = not split)
+# surface points of the chunk being built: grid-space position on the iso, world position, normal, occlusion, layer
+var _pg := PackedVector3Array()
+var _pw := PackedVector3Array()
+var _pn := PackedVector3Array()
+var _pa := PackedFloat32Array()
+var _pl := PackedInt32Array()
+# output triangles (one vertex per corner, so each triangle carries its own two materials)
+var _ov := PackedVector3Array()
+var _on := PackedVector3Array()
+var _oc := PackedColorArray()
+var _ou := PackedVector2Array()
+var _ou2 := PackedVector2Array()
 var _noise: FastNoiseLite
-var _nbr: Array[int] = []
-
-
-var _cube_local: Array[Vector3] = []
+var _cube_local: Array[Vector3] = []          # [mask * 4 + group] -> start point inside the cube
+var _cube_patch := PackedInt32Array()          # [mask * 12 + edge] -> group owning that edge (-1 none)
+var _cube_groups := PackedByteArray()          # [mask] -> number of solid groups
+var _edge_lut := PackedInt32Array()            # [corner a * 8 + corner b] -> cube edge index
+var _ox_cache := Vector3.ZERO
 
 
 func _mesher_init() -> void:
-	# average of edge midpoints for every corner pattern
+	# Every corner pattern of a dual cube: its solid corners split into groups joined by cube edges.
+	# Each group gets its own vertex (two blobs touching only at a corner must not be webbed
+	# together across the air), starting at the average of that group's sign-change edge midpoints.
+	_cube_patch.resize(256 * 12)
+	_cube_groups.resize(256)
 	_cube_local.clear()
 	for m in 256:
-		var acc := Vector3.ZERO
-		var cnt := 0
-		for e in CUBE_EDGES:
-			if ((m >> e.x) & 1) != ((m >> e.y) & 1):
-				var a := Vector3(e.x & 1, (e.x >> 1) & 1, (e.x >> 2) & 1)
-				var b := Vector3(e.y & 1, (e.y >> 1) & 1, (e.y >> 2) & 1)
-				acc += (a + b) * 0.5
-				cnt += 1
-		_cube_local.append(acc / float(maxi(cnt, 1)) if cnt > 0 else Vector3(0.5, 0.5, 0.5))
+		var comp: Array[int] = [-1, -1, -1, -1, -1, -1, -1, -1]
+		var groups := 0
+		for c in 8:
+			if (m >> c) & 1 == 0 or comp[c] >= 0:
+				continue
+			# flood the solid corners reachable along cube edges
+			var stack: Array[int] = [c]
+			comp[c] = groups
+			while not stack.is_empty():
+				var at: int = stack.pop_back()
+				for b in 3:
+					var nb := at ^ (1 << b)
+					if (m >> nb) & 1 == 1 and comp[nb] < 0:
+						comp[nb] = groups
+						stack.append(nb)
+			groups += 1
+		var acc: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+		var cnt: Array[int] = [0, 0, 0, 0]
+		for ei in 12:
+			var e: Vector2i = CUBE_EDGES[ei]
+			var sa := (m >> e.x) & 1
+			if sa == (m >> e.y) & 1:
+				_cube_patch[m * 12 + ei] = -1
+				continue
+			var k := comp[e.x] if sa == 1 else comp[e.y]
+			_cube_patch[m * 12 + ei] = k
+			var a := Vector3(e.x & 1, (e.x >> 1) & 1, (e.x >> 2) & 1)
+			var b := Vector3(e.y & 1, (e.y >> 1) & 1, (e.y >> 2) & 1)
+			acc[k] += (a + b) * 0.5
+			cnt[k] += 1
+		for k in 4:
+			_cube_local.append(acc[k] / float(cnt[k]) if cnt[k] > 0 else Vector3(0.5, 0.5, 0.5))
+		_cube_groups[m] = groups
 	var n := SB * SB * SB
 	_sb.resize(n)
-	_raw_p.resize(n)
-	_raw_n.resize(n)
-	_raw_s.resize(n)
-	_s1_p.resize(n)
-	_s1_n.resize(n)
-	_s1_s.resize(n)
-	_f_p.resize(n)
-	_f_n.resize(n)
-	_f_a.resize(n)
-	_f_s.resize(n)
 	_tb.resize(n)
-	_f_l.resize(n)
+	_cid.resize(n)
+	_cmask.resize(n)
+	_edge_lut.resize(64)
+	for ei in 12:
+		var e: Vector2i = CUBE_EDGES[ei]
+		_edge_lut[e.x * 8 + e.y] = ei
+		_edge_lut[e.y * 8 + e.x] = ei
 	_noise = FastNoiseLite.new()
 	_noise.seed = 7
 	_noise.frequency = 0.55
 	_noise.fractal_octaves = 2
-	_nbr = [1, -1, SB, -SB, SB * SB, -SB * SB]
 
 
 func _build_chunk(key: Vector3i) -> void:
 	if _sb.is_empty():
 		_mesher_init()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var faces := 0
 	var p := grid.p
 	var depth := grid.depth
 	var ox := key.x * CH - PAD
@@ -306,10 +325,20 @@ func _build_chunk(key: Vector3i) -> void:
 				_sb[row + lx] = sv
 				_tb[row + lx] = tv
 				solid_count += sv
+	var mesh: ArrayMesh = null
 	if solid_count > 0 and solid_count < SB * SB * SB:
-		_raw_s.fill(0)
-		_s1_s.fill(0)
-		_f_s.fill(0)
+		_cid.fill(-1)
+		_mid.clear()
+		_pg.clear()
+		_pw.clear()
+		_pn.clear()
+		_pa.clear()
+		_pl.clear()
+		_ov = PackedVector3Array()
+		_on = PackedVector3Array()
+		_oc = PackedColorArray()
+		_ou = PackedVector2Array()
+		_ou2 = PackedVector2Array()
 		var x0 := PAD - 1 if key.x == 0 else PAD
 		var z0 := PAD - 1 if key.z == 0 else PAD
 		var y0 := PAD - 1 if key.y == 0 else PAD
@@ -331,16 +360,22 @@ func _build_chunk(key: Vector3i) -> void:
 					# +x, +r (down), +z neighbours
 					for axis in 3:
 						var step := 1 if axis == 0 else (SB * SB if axis == 1 else SB)
-						var sn := _sb[li + step]
-						if sc == sn:
+						if sc == _sb[li + step]:
 							continue
-						var nx := x + int(axis == 0)
-						var nr := r + int(axis == 1)
-						var nz := z + int(axis == 2)
-						if not inside and not grid.in_plot(nx, nr, nz):
+						if not inside and not grid.in_plot(x + int(axis == 0), r + int(axis == 1), z + int(axis == 2)):
 							continue
-						faces += _net_quad(st, Vector3i(lx, ly, lz), axis, sc == 1, Vector3i(x, r, z), Vector3i(nx, nr, nz))
-	_set_mesh(chunks, key, st, faces, terrain_mat, true)
+						_net_face(Vector3i(lx, ly, lz), axis, sc == 1)
+		if not _ov.is_empty():
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = _ov
+			arr[Mesh.ARRAY_NORMAL] = _on
+			arr[Mesh.ARRAY_COLOR] = _oc
+			arr[Mesh.ARRAY_TEX_UV] = _ou
+			arr[Mesh.ARRAY_TEX_UV2] = _ou2
+			mesh = ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_set_mesh(chunks, key, mesh, terrain_mat, true)
 	# water stays as flat sheets
 	var wst := SurfaceTool.new()
 	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -350,7 +385,7 @@ func _build_chunk(key: Vector3i) -> void:
 			for x in range(key.x * CH, mini(key.x * CH + CH, p)):
 				if grid.water[(r * p + z) * p + x] != 0:
 					wfaces += _water_cell(wst, x, r, z)
-	_set_mesh(water_chunks, key, wst, wfaces, water_mat, false)
+	_set_mesh(water_chunks, key, wst.commit() if wfaces > 0 else null, water_mat, false)
 
 
 ## Material of a surface vertex: the most common solid tile among the 8 cells of its dual cube.
@@ -370,207 +405,322 @@ func _vertex_layer(li: int, nw: Vector3) -> int:
 		if cnt > best_n or (cnt == best_n and t < best):
 			best = t
 			best_n = cnt
-	if best == T.GRASS:
+	return _surface_layer(best, nw)
+
+
+func _surface_layer(t: int, nw: Vector3) -> int:
+	if t == T.GRASS:
 		if nw.y > 0.45:
-			best = T.PACKED
+			t = T.PACKED
 		elif nw.y < -0.3:
-			best = T.MUD
-	return Art.terrain_layer(best, 0)
+			t = T.MUD
+	return Art.terrain_layer(t, 0)
 
 
-func _net_quad(st: SurfaceTool, lc: Vector3i, axis: int, c_solid: bool, gc: Vector3i, gn: Vector3i) -> int:
-	# the 4 dual cubes sharing this face
-	var ks: Array[Vector3i] = []
-	for a: int in [-1, 0]:
-		for b: int in [-1, 0]:
-			var k := lc
-			if axis == 0:
-				k += Vector3i(0, a, b)
-			elif axis == 1:
-				k += Vector3i(a, 0, b)
-			else:
-				k += Vector3i(a, b, 0)
-			ks.append(k)
+## One solid/air face: a quad over the 4 dual cubes around it, split where it would cut a corner.
+func _net_face(lc: Vector3i, axis: int, c_solid: bool) -> void:
 	# order around the face: (a,b) = (-1,-1), (-1,0), (0,0), (0,-1)
-	var ring: Array[Vector3i] = [ks[0], ks[1], ks[3], ks[2]]
-	var pos: Array[Vector3] = []
-	var nrm: Array[Vector3] = []
-	var ao: Array[float] = []
-	var lay: Array[int] = []
-	for k in ring:
-		var li := (k.y * SB + k.z) * SB + k.x
-		if not _vertex(li):
-			return 0
-		if _f_s[li] == 0:
-			_final(li)
-		pos.append(_f_p[li])
-		nrm.append(_f_n[li])
-		ao.append(_f_a[li])
-		lay.append(_f_l[li])
+	var q := PackedInt32Array()
+	for ab: Vector2i in [Vector2i(-1, -1), Vector2i(-1, 0), Vector2i(0, 0), Vector2i(0, -1)]:
+		var k := lc
+		if axis == 0:
+			k += Vector3i(0, ab.x, ab.y)
+		elif axis == 1:
+			k += Vector3i(ab.x, 0, ab.y)
+		else:
+			k += Vector3i(ab.x, ab.y, 0)
+		# the face is the cube edge joining cells lc and lc + axis; its corners inside cube k:
+		var ca := (lc.x - k.x) + 2 * (lc.y - k.y) + 4 * (lc.z - k.z)
+		var cb := ca + (1 if axis == 0 else (2 if axis == 1 else 4))
+		var pi := _corner((k.y * SB + k.z) * SB + k.x, _edge_lut[ca * 8 + cb])
+		if pi < 0:
+			return
+		q.append(pi)
 	# outward direction (toward air) in world space; grid r grows downward
 	var out := Vector3(float(axis == 0), -float(axis == 1), float(axis == 2))
-	if c_solid:
-		pass
-	else:
+	if not c_solid:
 		out = -out
-	var tris := QUAD_A if pos[0].distance_squared_to(pos[2]) < pos[1].distance_squared_to(pos[3]) else QUAD_B
-	for t in 2:
-		var i0 := tris[t * 3]
-		var i1 := tris[t * 3 + 1]
-		var i2 := tris[t * 3 + 2]
-		var cr := (pos[i1] - pos[i0]).cross(pos[i2] - pos[i0])
-		var order := PackedInt32Array([i0, i1, i2]) if cr.dot(out) < 0.0 else PackedInt32Array([i0, i2, i1])
-		# two materials per triangle: the majority (A) and one other (B), blended per vertex
-		var l0 := lay[i0]
-		var l1 := lay[i1]
-		var l2 := lay[i2]
-		var la := l0 if (l0 == l1 or l0 == l2) else (l1 if l1 == l2 else l0)
-		var lb := la
-		for l: int in [l0, l1, l2]:
-			if l != la:
-				lb = l
-				break
-		var mats := Vector2(la, lb)
-		for i in order:
-			st.set_color(Color(ao[i], ao[i], ao[i]))
-			st.set_normal(nrm[i])
-			st.set_uv(Vector2(1.0 if (lay[i] == lb and lb != la) else 0.0, 0.0))
-			st.set_uv2(mats)
-			st.add_vertex(pos[i])
-	return 1
+	var m := PackedInt32Array()
+	var split := false
+	for i in 4:
+		var mi := _edge_mid(q[i], q[(i + 1) % 4])
+		m.append(mi)
+		split = split or mi >= 0
+	if not split:
+		# a quad that hugs the surface: two triangles along a diagonal that stays on it
+		var d02 := _chord_ok(q[0], q[2])
+		if d02 or _chord_ok(q[1], q[3]):
+			if d02:
+				_tri(q[0], q[1], q[2], out)
+				_tri(q[0], q[2], q[3], out)
+			else:
+				_tri(q[0], q[1], q[3], out)
+				_tri(q[1], q[2], q[3], out)
+			return
+	# fan around the face centre, which always lies exactly on the iso (half solid, half air)
+	var gc := Vector3(lc) + Vector3(0.5, 0.5, 0.5)
+	gc[axis] += 0.5
+	var ao := (_pa[q[0]] + _pa[q[1]] + _pa[q[2]] + _pa[q[3]]) * 0.25
+	var solid_li := (lc.y * SB + lc.z) * SB + lc.x
+	if not c_solid:
+		solid_li += 1 if axis == 0 else (SB * SB if axis == 1 else SB)
+	var c := _add_point(gc, ao, -1)
+	_pl[c] = _surface_layer(_tb[solid_li], _pn[c])
+	for i in 4:
+		var a := q[i]
+		var b := q[(i + 1) % 4]
+		if m[i] >= 0:
+			_tri(c, a, m[i], out)
+			_tri(c, m[i], b, out)
+		else:
+			_tri(c, a, b, out)
 
 
-## Raw surface-net vertex of the dual cube at local index li (cells li .. li+1 on each axis).
-func _vertex(li: int) -> bool:
-	var stt := _raw_s[li]
-	if stt != 0:
-		return stt == 2
+## Point of the dual cube at local index li (cells li .. li+1 on each axis) for the group of solid
+## corners that owns cube edge ei, or -2 if the cube has no surface.
+func _corner(li: int, ei: int) -> int:
+	var known := _cid[li]
+	if known == -2:
+		return -2
+	if known >= 0:
+		var g0 := _cube_patch[_cmask[li] * 12 + ei]
+		return known + g0 if g0 >= 0 else -2
 	var lx := li % SB
 	var lz := (li / SB) % SB
 	var ly := li / (SB * SB)
-	if lx < 0 or lx > SB - 2 or lz > SB - 2 or ly > SB - 2:
-		_raw_s[li] = 1
-		return false
+	if lx > SB - 2 or lz > SB - 2 or ly > SB - 2:
+		_cid[li] = -2
+		return -2
 	var mask := 0
-	var gx := 0
-	var gy := 0
-	var gz := 0
 	for i in 8:
 		if _sb[li + (i & 1) + ((i >> 2) & 1) * SB + ((i >> 1) & 1) * SB * SB] == 1:
 			mask |= 1 << i
-			gx += (i & 1) * 2 - 1
-			gy += ((i >> 1) & 1) * 2 - 1
-			gz += ((i >> 2) & 1) * 2 - 1
 	if mask == 0 or mask == 255:
-		_raw_s[li] = 1
-		return false
-	var local: Vector3 = _cube_local[mask]
-	var grad := Vector3(gx, gy, gz)
-	# grid space (x, r, z) of cell centres: cell l has centre l + 0.5
-	var g := Vector3(lx, ly, lz) + Vector3(0.5, 0.5, 0.5) + local
-	_raw_p[li] = g
-	# outward normal in grid space points away from the solid cells
-	_raw_n[li] = (-grad).normalized() if grad.length_squared() > 0.0001 else Vector3(0, -1, 0)
-	_raw_s[li] = 2
-	return true
-
-
-func _smooth1(li: int) -> void:
-	if _s1_s[li] != 0:
-		return
-	var n0 := _raw_n[li]
-	var acc := _raw_p[li]
-	var nacc := n0
-	var w := 1.0
-	for d in _nbr:
-		if d == 0:
-			continue
-		var lj := li + d
-		if lj < 0 or lj >= _raw_s.size():
-			continue
-		if _vertex(lj) and _raw_n[lj].dot(n0) > -0.3:
-			acc += _raw_p[lj]
-			nacc += _raw_n[lj]
-			w += 1.0
-	var sp := acc / w
-	var base := _raw_p[li]
-	_s1_p[li] = base.lerp(sp, 0.8)
-	_s1_n[li] = nacc.normalized()
-	_s1_s[li] = 2
-
-
-## Final vertex (world position, world normal, occlusion), stored in _f_*.
-func _final(li: int) -> void:
-	_smooth1(li)
-	var n0 := _s1_n[li]
-	var acc := _s1_p[li]
-	var nacc := n0
-	var w := 1.0
-	for d in _nbr:
-		if d == 0:
-			continue
-		var lj := li + d
-		if lj < 0 or lj >= _raw_s.size():
-			continue
-		if _vertex(lj):
-			_smooth1(lj)
-			if _s1_n[lj].dot(n0) > -0.3:
-				acc += _s1_p[lj]
-				nacc += _s1_n[lj]
-				w += 1.0
-	var g := _s1_p[li].lerp(acc / w, 0.7)
-	# stay inside the dual cube so collisions and visuals never drift apart
-	var lx := li % SB
-	var lz := (li / SB) % SB
-	var ly := li / (SB * SB)
-	var lo := Vector3(lx, ly, lz) + Vector3(0.5, 0.5, 0.5)
-	g = g.clamp(lo, lo + Vector3.ONE)
-	var gn := nacc.normalized()
-	# the drawn wall never stands in front of the collision surface (solidness 0.5):
-	# smoothing pulls vertices into the open, so push them back until they sit on it
-	# (Newton steps along the field's own gradient, kept inside this dual cube: no spikes, no holes)
-	for it in 4:
-		var dd := _dens_local(g)
-		if dd >= 0.5:
-			break
-		var e := 0.05
-		var grad := Vector3(
-			_dens_local(g + Vector3(e, 0, 0)) - _dens_local(g - Vector3(e, 0, 0)),
-			_dens_local(g + Vector3(0, e, 0)) - _dens_local(g - Vector3(0, e, 0)),
-			_dens_local(g + Vector3(0, 0, e)) - _dens_local(g - Vector3(0, 0, e))) / (2.0 * e)
-		var gl := grad.length()
-		if gl < 0.05:
-			break
-		g += grad / gl * minf((0.5 - dd) / gl + 0.01, 0.3)
-		g = g.clamp(lo, lo + Vector3.ONE)
-	var wp := Vector3(g.x + (_ox_cache.x), -(g.y + _ox_cache.y), g.z + _ox_cache.z)
-	var nw := Vector3(gn.x, -gn.y, gn.z)
-	# organic bumps underground (the lawn stays flat to meet the garden)
-	var k := clampf((-wp.y - 0.6) / 1.4, 0.0, 1.0)
-	if k > 0.0:
-		wp -= nw * (absf(_noise.get_noise_3dv(wp)) * 0.17 * k)
+		_cid[li] = -2
+		return -2
+	var grp := _cube_patch[mask * 12 + ei]
 	# soft occlusion from the solid fraction around the cube (stride-3 corners of a 4x4x4 block)
 	var f := 0
-	var tot := 0
 	for dy: int in [-1, 2]:
 		for dz: int in [-1, 2]:
 			for dx: int in [-1, 2]:
 				var lj: int = li + (dy * SB + dz) * SB + dx
 				if lj >= 0 and lj < _sb.size():
 					f += _sb[lj]
-					tot += 1
-	_f_p[li] = wp
-	_f_n[li] = nw
-	_f_l[li] = _vertex_layer(li, nw)
-	_f_a[li] = clampf(1.3 - 0.8 * float(f) / float(maxi(tot, 1)), 0.5, 1.0)
-	_f_s[li] = 1
+	var ao := clampf(1.3 - 0.8 * float(f) / 8.0, 0.5, 1.0)
+	var lo := Vector3(lx, ly, lz) + Vector3(0.5, 0.5, 0.5)
+	var first := _pg.size()
+	for k in _cube_groups[mask]:
+		var pi := _add_point(_iso_in_cube(lo, li, mask, k), ao, -1)
+		_pl[pi] = _vertex_layer(li, _pn[pi])
+	_cid[li] = first
+	_cmask[li] = mask
+	return first + grp if grp >= 0 else -2
 
 
-var _ox_cache := Vector3.ZERO
+## A point on the iso inside one dual cube, near the sign changes of one group of solid corners.
+func _iso_in_cube(lo: Vector3, li: int, mask: int, grp: int) -> Vector3:
+	# start at the mass point of the group's sign changes, then Newton steps onto the iso
+	var g: Vector3 = lo + _cube_local[mask * 4 + grp]
+	for it in 5:
+		var dg := _dens_grad(g)
+		var e := dg.w - 0.5
+		if absf(e) < 0.002:
+			break
+		var gr := Vector3(dg.x, dg.y, dg.z)
+		var l2 := gr.length_squared()
+		if l2 < 0.0025:
+			break
+		var stp := gr * (-e / l2)
+		if stp.length() > 0.35:
+			stp = stp.normalized() * 0.35
+		g = (g + stp).clamp(lo, lo + Vector3.ONE)
+	var miss := _dens_local(g) - 0.5
+	if absf(miss) > 0.01:
+		# a saddle stalls Newton: bisect toward the nearest cell centre on the other side of the
+		# iso (a corner of this group if we are in the open), where solidness is exactly 0 or 1
+		var best := Vector3.ZERO
+		var bd := 9.0
+		for i in 8:
+			var solid := (mask >> i) & 1 == 1
+			var ok := (solid and _cube_patch_corner(mask, i) == grp) if miss < 0.0 else not solid
+			if ok:
+				var cpos := lo + Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1)
+				if cpos.distance_squared_to(g) < bd:
+					bd = cpos.distance_squared_to(g)
+					best = cpos
+		if bd < 9.0:
+			var near := g
+			var far := best
+			for it in 8:
+				var mid := (near + far) * 0.5
+				if (_dens_local(mid) - 0.5) * miss > 0.0:
+					near = mid
+				else:
+					far = mid
+			g = (near + far) * 0.5
+	return g
+
+
+## Group of a solid corner of a cube pattern (via any of its sign-change edges; -1 if it has none).
+func _cube_patch_corner(mask: int, c: int) -> int:
+	for ei in 12:
+		var e: Vector2i = CUBE_EDGES[ei]
+		if e.x == c or e.y == c:
+			var k := _cube_patch[mask * 12 + ei]
+			if k >= 0:
+				return k
+	return -1
+
+
+## Midpoint of a quad edge, pulled back onto the iso if the drawn edge would stand in front of it
+## (or cut deep behind it); -2 if not needed. Shared by the two faces on either side, and decided
+## the same way by the neighbouring chunk, so the surface never cracks.
+func _edge_mid(a: int, b: int) -> int:
+	var k := mini(a, b) * 65536 + maxi(a, b)
+	if _mid.has(k):
+		return _mid[k]
+	var res := -2
+	if not _chord_ok(a, b):
+		var start := (_pg[a] + _pg[b]) * 0.5
+		var t := (_pg[b] - _pg[a]).normalized()
+		var g := start
+		for it in 6:
+			var dg := _dens_grad(g)
+			var e := dg.w - 0.5
+			if absf(e) < 0.002:
+				break
+			# slide across the edge only, so the midpoint stays between its two ends
+			var gr := Vector3(dg.x, dg.y, dg.z)
+			gr -= t * gr.dot(t)
+			var l2 := gr.length_squared()
+			if l2 < 0.0025:
+				break
+			var stp := gr * (-e / l2)
+			if stp.length() > 0.3:
+				stp = stp.normalized() * 0.3
+			g += stp
+			if g.distance_to(start) > 0.6:
+				g = start + (g - start).normalized() * 0.6
+		res = _add_point(g, (_pa[a] + _pa[b]) * 0.5, _pl[a])
+	_mid[k] = res
+	return res
+
+
+## True if the straight segment between two points is a faithful piece of surface: its middle,
+## as drawn (bumps included), is not in front of the iso, and before the bumps not deep behind it.
+func _chord_ok(a: int, b: int) -> bool:
+	var w := (_pw[a] + _pw[b]) * 0.5
+	if _dens_local(Vector3(w.x - _ox_cache.x, -w.y - _ox_cache.y, w.z - _ox_cache.z)) < 0.5 - ISO_TOL:
+		return false
+	return _dens_local((_pg[a] + _pg[b]) * 0.5) < 0.5 + 2.0 * ISO_TOL
+
+
+## Adds a surface point from its grid-space position on the iso: world position, normal and the
+## underground bumps (always into the ground), with the normal tilted to follow them.
+func _add_point(g: Vector3, ao: float, layer: int) -> int:
+	# outward normal: the field's gradient over a wide stencil, so shading stays smooth across cubes
+	# (tetrahedral stencil: 4 samples)
+	var e := 0.3
+	var f1 := _dens_local(g + Vector3(e, e, e))
+	var f2 := _dens_local(g + Vector3(e, -e, -e))
+	var f3 := _dens_local(g + Vector3(-e, e, -e))
+	var f4 := _dens_local(g + Vector3(-e, -e, e))
+	var nw := Vector3(f3 + f4 - f1 - f2, f1 - f2 + f3 - f4, f2 + f3 - f1 - f4)
+	nw = nw.normalized() if nw.length_squared() > 1e-8 else Vector3.UP
+	var wp := Vector3(g.x + _ox_cache.x, -(g.y + _ox_cache.y), g.z + _ox_cache.z)
+	# organic bumps underground (the lawn stays flat to meet the garden), shallow on floors
+	var k := clampf((-wp.y - 0.6) / 1.4, 0.0, 1.0)
+	if k > 0.0:
+		var amp := lerpf(BUMP_WALL, BUMP_FLOOR, smoothstep(0.35, 0.85, nw.y)) * k
+		var d0 := _bump(wp) * amp
+		var t1 := nw.cross(Vector3.UP if absf(nw.y) < 0.9 else Vector3.RIGHT).normalized()
+		var t2 := nw.cross(t1)
+		var h := 0.2
+		var d1 := _bump(wp + t1 * h) * amp
+		var d2 := _bump(wp + t2 * h) * amp
+		wp -= nw * d0
+		nw = (nw + t1 * ((d1 - d0) / h) + t2 * ((d2 - d0) / h)).normalized()
+	_pg.append(g)
+	_pw.append(wp)
+	_pn.append(nw)
+	_pa.append(ao)
+	_pl.append(layer)
+	return _pg.size() - 1
+
+
+func _bump(wp: Vector3) -> float:
+	return _noise.get_noise_3dv(wp) * 0.5 + 0.5
+
+
+## Emits one triangle wound clockwise as seen from the air (Godot's front face).
+func _tri(a: int, b: int, c: int, out: Vector3) -> void:
+	var pa := _pw[a]
+	var cr := (_pw[b] - pa).cross(_pw[c] - pa)
+	if cr.length_squared() < 1e-10:
+		return
+	if cr.dot(out) > 0.0:
+		var s := b
+		b = c
+		c = s
+	# two materials per triangle: the majority (A) and one other (B), blended per vertex
+	var l0 := _pl[a]
+	var l1 := _pl[b]
+	var l2 := _pl[c]
+	var la := l0 if (l0 == l1 or l0 == l2) else (l1 if l1 == l2 else l0)
+	var lb := la
+	if l0 != la:
+		lb = l0
+	elif l1 != la:
+		lb = l1
+	elif l2 != la:
+		lb = l2
+	var mats := Vector2(la, lb)
+	for i: int in [a, b, c]:
+		var ao := _pa[i]
+		_ov.append(_pw[i])
+		_on.append(_pn[i])
+		_oc.append(Color(ao, ao, ao))
+		_ou.append(Vector2(1.0 if (_pl[i] == lb and lb != la) else 0.0, 0.0))
+		_ou2.append(mats)
 
 
 ## Trilinear solidness of the chunk's local cell buffer at a grid-space point (cell l centred at l + 0.5).
+## Hot path of the mesher: plain arithmetic, and the callers keep points inside the padded buffer.
 func _dens_local(g: Vector3) -> float:
+	var gx := g.x - 0.5
+	var gy := g.y - 0.5
+	var gz := g.z - 0.5
+	var x0 := int(gx)
+	var y0 := int(gy)
+	var z0 := int(gz)
+	var i0 := (y0 * SB + z0) * SB + x0
+	var c000 := _sb[i0]
+	var c100 := _sb[i0 + 1]
+	var c010 := _sb[i0 + SB * SB]
+	var c110 := _sb[i0 + SB * SB + 1]
+	var c001 := _sb[i0 + SB]
+	var c101 := _sb[i0 + SB + 1]
+	var c011 := _sb[i0 + SB * SB + SB]
+	var c111 := _sb[i0 + SB * SB + SB + 1]
+	var sum := c000 + c100 + c010 + c110 + c001 + c101 + c011 + c111
+	if sum == 0:
+		return 0.0
+	if sum == 8:
+		return 1.0
+	var fx := gx - x0
+	var fy := gy - y0
+	var fz := gz - z0
+	var a0 := c000 + (c100 - c000) * fx
+	var a1 := c010 + (c110 - c010) * fx
+	var b0 := c001 + (c101 - c001) * fx
+	var b1 := c011 + (c111 - c011) * fx
+	var a := a0 + (a1 - a0) * fy
+	return a + (b0 + (b1 - b0) * fy - a) * fz
+
+
+## The same field and its exact gradient (grid space) in one pass: xyz = gradient, w = solidness.
+func _dens_grad(g: Vector3) -> Vector4:
 	var gx := g.x - 0.5
 	var gy := g.y - 0.5
 	var gz := g.z - 0.5
@@ -581,11 +731,24 @@ func _dens_local(g: Vector3) -> float:
 	var fy := clampf(gy - y0, 0.0, 1.0)
 	var fz := clampf(gz - z0, 0.0, 1.0)
 	var i0 := (y0 * SB + z0) * SB + x0
-	var a := lerpf(lerpf(_sb[i0], _sb[i0 + 1], fx), lerpf(_sb[i0 + SB * SB], _sb[i0 + SB * SB + 1], fx), fy)
-	var b := lerpf(lerpf(_sb[i0 + SB], _sb[i0 + SB + 1], fx), lerpf(_sb[i0 + SB * SB + SB], _sb[i0 + SB * SB + SB + 1], fx), fy)
-	return lerpf(a, b, fz)
-var QUAD_A := PackedInt32Array([0, 1, 2, 0, 2, 3])
-var QUAD_B := PackedInt32Array([0, 1, 3, 1, 2, 3])
+	var c000 := float(_sb[i0])
+	var c100 := float(_sb[i0 + 1])
+	var c010 := float(_sb[i0 + SB * SB])
+	var c110 := float(_sb[i0 + SB * SB + 1])
+	var c001 := float(_sb[i0 + SB])
+	var c101 := float(_sb[i0 + SB + 1])
+	var c011 := float(_sb[i0 + SB * SB + SB])
+	var c111 := float(_sb[i0 + SB * SB + SB + 1])
+	var x00 := lerpf(c000, c100, fx)
+	var x10 := lerpf(c010, c110, fx)
+	var x01 := lerpf(c001, c101, fx)
+	var x11 := lerpf(c011, c111, fx)
+	var y0v := lerpf(x00, x10, fy)
+	var y1v := lerpf(x01, x11, fy)
+	var dx := lerpf(lerpf(c100 - c000, c110 - c010, fy), lerpf(c101 - c001, c111 - c011, fy), fz)
+	var dy := lerpf(x10 - x00, x11 - x01, fz)
+	var dz := y1v - y0v
+	return Vector4(dx, dy, dz, lerpf(y0v, y1v, fz))
 
 
 func _water_cell(st: SurfaceTool, x: int, r: int, z: int) -> int:
@@ -604,9 +767,9 @@ func _water_cell(st: SurfaceTool, x: int, r: int, z: int) -> int:
 	return 1
 
 
-func _set_mesh(store: Dictionary, key: Vector3i, st: SurfaceTool, faces: int, m: Material, shadows: bool) -> void:
+func _set_mesh(store: Dictionary, key: Vector3i, mesh: Mesh, m: Material, shadows: bool) -> void:
 	var mi: MeshInstance3D = store.get(key)
-	if faces == 0:
+	if mesh == null:
 		if mi:
 			mi.queue_free()
 			store.erase(key)
@@ -617,7 +780,6 @@ func _set_mesh(store: Dictionary, key: Vector3i, st: SurfaceTool, faces: int, m:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		store[key] = mi
-	var mesh := st.commit()
 	mesh.surface_set_material(0, m)
 	mi.mesh = mesh
 
