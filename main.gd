@@ -42,6 +42,8 @@ func _ready() -> void:
 	Net.joined.connect(_on_net_joined)
 	Net.join_failed.connect(_on_net_failed)
 	Net.session_ended.connect(_on_net_ended)
+	if Settings.first_run_engine():
+		return
 	show_title()
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--quality="):
@@ -53,6 +55,12 @@ func _ready() -> void:
 			look.set("main", self)
 			look.set("out_dir", a.substr(7))
 			add_child(look)
+		if a.begins_with("--clip="):
+			var cs := Node.new()
+			cs.set_script(load("res://tools/clipshots.gd"))
+			cs.set("main", self)
+			cs.set("out_dir", a.substr(7))
+			add_child(cs)
 		if a.begins_with("--paws="):
 			var ps := Node.new()
 			ps.set_script(load("res://tools/pawshots.gd"))

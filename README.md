@@ -72,6 +72,28 @@ En la misma red local funciona directamente. Por Internet, la anfitriona tiene q
 en su router (o usar una VPN tipo LAN). Mientras hay partida en red el juego no se pausa y no se puede
 empezar una nueva temporada.
 
+## Novedades de la versión 3.0
+
+- **Ya no se atraviesa el suelo.** Las paredes dibujadas se colocan siempre sobre la superficie de colisión.
+  Antes, el suavizado las adelantaba hacia el hueco y la cámara las cruzaba.
+  El cuerpo de Kapi cabe con holgura en un túnel de 1×1 (antes cabía justo, se atascaba y se colaba).
+  Si alguna vez queda dentro de la tierra, se recoloca en el hueco libre más cercano.
+  Rozando una pared se ve tierra oscura, nunca el cielo ni una pantalla negra.
+  Hay pruebas automáticas que lo vigilan.
+- **Texturas nuevas, horneadas en Blender** (`tools/blender/bake_terrain_textures.py`).
+  Son 16 materiales con 4 variantes, a 512 px, sin costuras: barro, arcilla agrietada, raíces, grava,
+  arenisca en estratos, caliza, roca mojada, basalto en columnas, costra de magma con grietas que brillan, etc.
+  Cada uno tiene relieve real, mapa de normales, rugosidad y oclusión en las grietas.
+  En calidad baja se reducen a la mitad para las gráficas integradas.
+- **Modelos con mucha más definición.** Árbol nuevo con raíces, ramas que se bifurcan y copa por grupos;
+  rocas con lascas; colinas y arboledas con detalle; texturas de los modelos a 512–1024 px.
+- **Motor gráfico automático.** En gráficas dedicadas, el primer arranque activa el motor avanzado (Vulkan,
+  calidad Ultra con iluminación global SDFGI y reflejos). En gráficas integradas usa el motor ligero.
+- **Pantalla de inicio propia** (ya no aparece el logo de Godot) e icono nuevo.
+- **Ambiente por capa:** cada capa tiene su niebla, su luz y el color de la linterna.
+- **Historia:** Kapi piensa en voz alta al entrar en cada capa, y en profundidad se oyen ecos de la estación.
+- **Golpes críticos** (uno de cada diez zarpazos pega el doble) y **premio por racha** al cavar sin parar.
+
 ## Novedades de la versión 2.6
 
 - **Colisiones nuevas**: Kapi choca con el terreno tal como se ve (la superficie suave), no con cajas invisibles.

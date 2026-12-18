@@ -164,7 +164,7 @@ def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def mat(name, hexcol_, rough=0.85, emit=None, alpha=None, metal=0.0, kind="plain", tex=256, spec=0.4):
+def mat(name, hexcol_, rough=0.85, emit=None, alpha=None, metal=0.0, kind="plain", tex=512, spec=0.4):
     m = bpy.data.materials.get(name)
     if m:
         return m
@@ -224,7 +224,7 @@ def _select(o):
     bpy.context.view_layer.objects.active = o
 
 
-def _finish(o, name, m, scale=None, smooth=False, sub=0, bevel=0.0, lumpy=0.0, seed=0):
+def _finish(o, name, m, scale=None, smooth=False, sub=0, bevel=0.0, lumpy=0.0, seed=0, chips=0.0):
     o.name = name
     if scale is not None:
         o.scale = scale
@@ -252,6 +252,16 @@ def _finish(o, name, m, scale=None, smooth=False, sub=0, bevel=0.0, lumpy=0.0, s
         dm.mid_level = 0.5
         dm.texture_coords = "LOCAL"
         o.location.z += 0.0
+    if chips > 0:
+        # a second, finer layer: crisp chipped facets (rocks) or small leaf clumps (canopies)
+        ct = bpy.data.textures.new("chips%d" % seed, "VORONOI")
+        ct.noise_scale = 0.12
+        ct.distance_metric = "DISTANCE"
+        cm = o.modifiers.new("chips", "DISPLACE")
+        cm.texture = ct
+        cm.strength = chips
+        cm.mid_level = 0.6
+        cm.texture_coords = "LOCAL"
     for poly in o.data.polygons:
         poly.use_smooth = (smooth or sub > 0 or lumpy > 0) and bevel == 0
     return o
@@ -278,7 +288,7 @@ def rbox(name, size, loc, m, rot=(0, 0, 0), round_=0.3):
 LOW = [False]
 
 
-def ball(name, radius, loc, m, scale=(1, 1, 1), segs=16, rings=10, rot=(0, 0, 0), sub=1, smooth=True):
+def ball(name, radius, loc, m, scale=(1, 1, 1), segs=24, rings=16, rot=(0, 0, 0), sub=1, smooth=True):
     if LOW[0]:
         segs = min(segs, 10)
         rings = min(rings, 6)
@@ -287,9 +297,9 @@ def ball(name, radius, loc, m, scale=(1, 1, 1), segs=16, rings=10, rot=(0, 0, 0)
     return _finish(bpy.context.active_object, name, m, scale, smooth=smooth, sub=sub)
 
 
-def ico(name, radius, loc, m, scale=(1, 1, 1), sub=2, lumpy=0.0, smooth=True, seed=0):
+def ico(name, radius, loc, m, scale=(1, 1, 1), sub=2, lumpy=0.0, smooth=True, seed=0, chips=0.0):
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=sub, radius=radius, location=loc)
-    return _finish(bpy.context.active_object, name, m, scale, smooth=smooth, lumpy=lumpy, seed=seed)
+    return _finish(bpy.context.active_object, name, m, scale, smooth=smooth, lumpy=lumpy, seed=seed, chips=chips)
 
 
 def cyl(name, radius, depth, loc, m, rot=(0, 0, 0), verts=12, scale=None, smooth=True, bevel=0.0):
@@ -318,7 +328,7 @@ def cone(name, r1, r2, depth, loc, m, rot=(0, 0, 0), verts=12, smooth=True, sub=
     return o
 
 
-def tube(name, points, radius, m, verts=10, taper=1.0):
+def tube(name, points, radius, m, verts=16, taper=1.0):
     """A smooth tube through points (for necks, tails, roots): a chain of cylinders + joint balls."""
     objs = []
     for i in range(len(points) - 1):
@@ -339,7 +349,7 @@ def tube(name, points, radius, m, verts=10, taper=1.0):
             axis = axis / s
             o.rotation_quaternion = (math.cos(ang / 2), *(axis * math.sin(ang / 2)))
         objs.append(_finish(o, "%s_seg%d" % (name, i), m, smooth=True))
-        objs.append(ball("%s_joint%d" % (name, i), r, tuple(b), m, segs=10, rings=6, sub=0))
+        objs.append(ball("%s_joint%d" % (name, i), r, tuple(b), m, segs=verts, rings=max(8, verts // 2), sub=0))
     return objs
 
 
@@ -458,14 +468,14 @@ def export(name, animated=False):
 
 def M():
     return {
-        "fur": mat("fur", "#9a6b3f", 0.95, kind="fur", tex=512),
-        "fur_dark": mat("fur_dark", "#6e4a2a", 0.95, kind="fur", tex=512),
-        "fur_light": mat("fur_light", "#bf9264", 0.95, kind="fur", tex=512),
+        "fur": mat("fur", "#9a6b3f", 0.95, kind="fur", tex=1024),
+        "fur_dark": mat("fur_dark", "#6e4a2a", 0.95, kind="fur", tex=1024),
+        "fur_light": mat("fur_light", "#bf9264", 0.95, kind="fur", tex=1024),
         "muzzle": mat("muzzle", "#5a3a22", 0.8, kind="fur"),
         "claw": mat("claw", "#4a3a2e", 0.28, kind="wood", spec=0.8),
         "nose": mat("nose", "#24160e", 0.35, kind=None, spec=0.7),
-        "pad": mat("pad", "#3a2a24", 0.6, kind="skin", tex=256),
-        "toe": mat("toe_skin", "#4a3226", 0.85, kind="skin", tex=256, spec=0.2),
+        "pad": mat("pad", "#3a2a24", 0.6, kind="skin", tex=512),
+        "toe": mat("toe_skin", "#4a3226", 0.85, kind="skin", tex=512, spec=0.2),
         "wood": mat("wood", "#8a5a32", 0.8, kind="wood"),
         "wood_light": mat("wood_light", "#b07a45", 0.75, kind="plank"),
         "wood_dark": mat("wood_dark", "#5e3c20", 0.85, kind="wood"),
@@ -473,9 +483,9 @@ def M():
         "cloth_a": mat("cloth_a", "#ecdcb4", 0.9, kind="cloth"),
         "stripes": mat("cloth_stripes", "#d9663a", 0.9, kind="stripes"),
         "yuzu": mat("yuzu", "#f6c330", 0.45, kind="skin"),
-        "leaf": mat("leaf", "#4f8a3c", 0.8, kind="leaf", tex=256),
-        "leaf_dark": mat("leaf_dark", "#3c6e2f", 0.8, kind="leaf", tex=256),
-        "leaf_light": mat("leaf_light", "#6aa548", 0.8, kind="leaf", tex=256),
+        "leaf": mat("leaf", "#4f8a3c", 0.8, kind="leaf", tex=512),
+        "leaf_dark": mat("leaf_dark", "#3c6e2f", 0.8, kind="leaf", tex=512),
+        "leaf_light": mat("leaf_light", "#6aa548", 0.8, kind="leaf", tex=512),
         "stone": mat("stone", "#8f897f", 0.9, kind="stone"),
         "stone_dark": mat("stone_dark", "#6d675d", 0.9, kind="stone"),
         "moss": mat("moss", "#5f8a3a", 0.95, kind="leaf"),
@@ -528,9 +538,9 @@ def build_paws():
     are only a fallback."""
     reset()
     m = M()
-    m["toe"] = mat("toe_skin", "#3b2a20", 0.8, kind="skin", tex=256, spec=0.25)
+    m["toe"] = mat("toe_skin", "#3b2a20", 0.8, kind="skin", tex=512, spec=0.25)
     m["claw"] = mat("claw", "#1f1611", 0.72, kind="skin", spec=0.2)
-    m["pad"] = mat("pad", "#2a1d17", 0.65, kind="skin", tex=256)
+    m["pad"] = mat("pad", "#2a1d17", 0.65, kind="skin", tex=512)
     layout = {}
     bones = []
     for side, sx in (("R", 1), ("L", -1)):
@@ -889,19 +899,54 @@ def build_bath():
     export("bath")
 
 
+def _branch(name, start, d, length, radius, m, depth, rng, tips):
+    """Recursive branch: a gently curving tapered tube that forks; returns nothing, fills tips."""
+    pts = [np.array(start, float)]
+    dirv = _norm(d)
+    seg = length / 4.0
+    for k in range(4):
+        dirv = _norm(dirv + rng.normal(0, 0.12, 3) + np.array((0, 0, 0.06)))
+        pts.append(pts[-1] + dirv * seg)
+    tube(name, [tuple(p) for p in pts], radius, m, verts=14 if depth == 0 else 10, taper=0.55)
+    if depth >= 2:
+        tips.append((pts[-1], radius))
+        return
+    forks = 3 if depth == 0 else 2
+    for i in range(forks):
+        at = pts[2 + (i % 3) if depth == 0 else 3]
+        ang = rng.uniform(0, math.tau)
+        nd = _norm(dirv * 0.9 + np.array((math.cos(ang), math.sin(ang), 0.0)) * 0.75 + np.array((0, 0, 0.35)))
+        _branch("%s_%d" % (name, i), at, nd, length * rng.uniform(0.55, 0.7), radius * 0.6, m, depth + 1, rng, tips)
+    tips.append((pts[-1], radius))
+
+
 def build_tree():
+    """Garden tree: a flared, curving trunk that forks into branches, each ending in a layered
+    canopy of displaced leaf clumps (three greens, lighter on top)."""
     reset()
     m = M()
-    cone("trunk", 0.22, 0.12, 2.5, (0, 0, 1.25), m["bark"], verts=12)
-    cone("root_a", 0.12, 0.02, 0.5, (0.2, 0, 0.12), m["bark"], rot=(0, 70, 0), verts=8)
-    cone("root_b", 0.12, 0.02, 0.5, (-0.12, 0.17, 0.12), m["bark"], rot=(-60, -30, 0), verts=8)
-    cone("branch_a", 0.07, 0.03, 0.9, (0.3, 0.0, 2.2), m["bark"], rot=(0, 45, 0), verts=8)
-    cone("branch_b", 0.07, 0.03, 0.8, (-0.25, -0.15, 2.3), m["bark"], rot=(30, -40, 0), verts=8)
-    blobs = ((0, 0, 2.95, 1.05), (0.7, 0.25, 2.55, 0.72), (-0.6, -0.3, 2.6, 0.78), (0.15, -0.55, 3.35, 0.62),
-             (-0.2, 0.5, 3.2, 0.6), (0.45, -0.1, 3.5, 0.5))
-    mats = (m["leaf"], m["leaf_dark"], m["leaf_light"])
-    for i, (x, y, z, r) in enumerate(blobs):
-        ico("leaves%d" % i, r, (x, y, z), mats[i % 3], sub=2, lumpy=r * 0.22, seed=60 + i)
+    rng = np.random.default_rng(12)
+    trunk = [(0, 0, 0), (0.05, 0.02, 0.6), (0.02, -0.03, 1.2), (-0.04, 0.0, 1.75)]
+    tube("trunk", trunk, 0.2, m["bark"], verts=18, taper=0.7)
+    for i in range(5):
+        a = i / 5 * math.tau + rng.uniform(-0.3, 0.3)
+        d = np.array((math.cos(a), math.sin(a), 0))
+        tube("root%d" % i, [(d[0] * 0.08, d[1] * 0.08, 0.32), tuple(d * 0.32 + np.array((0, 0, 0.08))), tuple(d * 0.6 + np.array((0, 0, -0.04)))],
+             0.09, m["bark"], verts=10, taper=0.35)
+    tips = []
+    for i in range(4):
+        a = i / 4 * math.tau + rng.uniform(-0.4, 0.4)
+        d = (math.cos(a) * 0.6, math.sin(a) * 0.6, 1.0)
+        _branch("br%d" % i, trunk[-1], d, rng.uniform(1.0, 1.3), 0.11, m["bark"], 0, rng, tips)
+    _branch("top", trunk[-1], (0.05, 0.0, 1.0), 1.25, 0.12, m["bark"], 0, rng, tips)
+    mats = (m["leaf_dark"], m["leaf"], m["leaf_light"])
+    zs = [float(p[2]) for p, _ in tips]
+    zlo, zhi = min(zs), max(zs)
+    for i, (p, rad) in enumerate(tips):
+        k = (float(p[2]) - zlo) / max(zhi - zlo, 1e-3)
+        r = 0.42 + rng.uniform(-0.06, 0.1) - k * 0.08
+        ico("leaves%d" % i, r, tuple(p + np.array((0, 0, r * 0.35))), mats[min(2, int(k * 2.99))],
+            scale=(1.15, 1.15, 0.85), sub=3, lumpy=r * 0.28, seed=60 + i, chips=r * 0.12)
     export("tree")
 
 
@@ -945,9 +990,10 @@ def build_fence():
 def build_rock():
     reset()
     m = M()
-    ico("rock", 0.5, (0, 0, 0.18), m["stone"], scale=(1.3, 1.0, 0.7), sub=3, lumpy=0.16, seed=80)
-    ico("rock2", 0.3, (0.62, 0.22, 0.08), m["stone_dark"], scale=(1.1, 1.0, 0.7), sub=2, lumpy=0.1, seed=81)
-    ico("moss", 0.28, (-0.08, 0.05, 0.46), m["moss"], scale=(1.4, 1.1, 0.3), sub=2, lumpy=0.05, seed=82)
+    ico("rock", 0.5, (0, 0, 0.18), m["stone"], scale=(1.3, 1.0, 0.7), sub=5, lumpy=0.16, seed=80, chips=0.07)
+    ico("rock2", 0.3, (0.62, 0.22, 0.08), m["stone_dark"], scale=(1.1, 1.0, 0.7), sub=4, lumpy=0.1, seed=81, chips=0.05)
+    ico("rock3", 0.16, (-0.55, -0.3, 0.04), m["stone_dark"], scale=(1.2, 1.0, 0.6), sub=4, lumpy=0.05, seed=83, chips=0.03)
+    ico("moss", 0.28, (-0.08, 0.05, 0.46), m["moss"], scale=(1.4, 1.1, 0.3), sub=4, lumpy=0.05, seed=82, chips=0.03)
     export("rock")
 
 
@@ -1125,8 +1171,8 @@ def build_hills():
     """Distant rolling hills and tree lines around the garden (seen through the fog)."""
     reset()
     m = M()
-    hill_a = mat("hill_a", "#6fae4c", 1.0, kind="plain", tex=64)
-    hill_b = mat("hill_b", "#5c9a40", 1.0, kind="plain", tex=64)
+    hill_a = mat("hill_a", "#6fae4c", 1.0, kind="leaf", tex=256)
+    hill_b = mat("hill_b", "#5c9a40", 1.0, kind="leaf", tex=256)
     random.seed(21)
     n = 26
     for i in range(n):
@@ -1140,8 +1186,8 @@ def build_hills():
         a = i / 40 * math.tau + random.uniform(-0.04, 0.04)
         r = random.uniform(70, 85)
         rad = random.uniform(3.5, 6.0)
-        ico("grove%d" % i, rad, (math.cos(a) * r, math.sin(a) * r, rad * 0.55), m["leaf_dark"], scale=(1.3, 1.3, 1.0), sub=2,
-            lumpy=rad * 0.25, seed=300 + i)
+        ico("grove%d" % i, rad, (math.cos(a) * r, math.sin(a) * r, rad * 0.55), m["leaf_dark"], scale=(1.3, 1.3, 1.0), sub=3,
+            lumpy=rad * 0.25, seed=300 + i, chips=rad * 0.08)
     export("hills")
 
 

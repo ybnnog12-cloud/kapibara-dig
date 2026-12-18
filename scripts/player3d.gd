@@ -143,7 +143,7 @@ func climb_speed() -> float:
 ## exactly on cell faces, so standing, digging and climbing keep the same heights as before,
 ## while rounded edges and inner corners now push back where you see them.
 const SOLID_ISO := 0.5
-const RING := 0.27
+const RING := 0.22
 var _nb := PackedByteArray()
 var _nb_key := Vector3i(-99999, 0, 0)
 var _nb_any := false
@@ -183,7 +183,7 @@ func _overlaps(p: Vector3) -> bool:
 			else:
 				var a := k * TAU / 8.0
 				_ring_pts.append(Vector3(cos(a) * RING, 0.0, sin(a) * RING))
-	for hy: float in [-HALF.y, 0.0, HALF.y - 0.02]:
+	for hy: float in [-HALF.y + 0.03, 0.0, HALF.y - 0.05]:
 		for o: Vector3 in _ring_pts:
 			if _nb_density(p.x + o.x, p.y + hy, p.z + o.z, bx, br, bz) > SOLID_ISO + 0.002:
 				return true
@@ -336,6 +336,9 @@ func _physics_process(delta: float) -> void:
 	_coyote = maxf(_coyote - delta, 0.0)
 	_jump_buf = maxf(_jump_buf - delta, 0.0)
 	var active := controls_enabled and stun <= 0.0
+	# the cells may have changed (digging, plugs, other players, falling gravel): re-read them
+	_nb_dirty = true
+	_unstick()
 	var c := VoxelGrid.cell_at(position)
 	in_water = world.grid.is_water(c.x, c.y, c.z)
 
@@ -368,8 +371,8 @@ func _physics_process(delta: float) -> void:
 	var down := active and Input.is_action_pressed(&"down")
 	if active and _actions_this_step and Input.is_action_just_pressed(&"up"):
 		_jump_buf = JUMP_BUFFER
-	var wall := up and _overlaps(position + Vector3(WALL, 0, 0)) or _overlaps(position + Vector3(-WALL, 0, 0)) \
-		or _overlaps(position + Vector3(0, 0, WALL)) or _overlaps(position + Vector3(0, 0, -WALL))
+	var wall: bool = up and (_overlaps(position + Vector3(WALL, 0, 0)) or _overlaps(position + Vector3(-WALL, 0, 0)) \
+		or _overlaps(position + Vector3(0, 0, WALL)) or _overlaps(position + Vector3(0, 0, -WALL)))
 	var was_climbing := climbing
 	climbing = false
 	if in_water:
@@ -492,10 +495,14 @@ func _animate(delta: float, moving: bool) -> void:
 	var t := Time.get_ticks_msec() / 1000.0
 	camera.position = Vector3(bob_x + sin(t * 47.0) * sh * 0.06, EYE + bob_y + _cam_off + cos(t * 53.0) * sh * 0.05, 0)
 	_keep_eye_clear()
-	var roll := sin(t * 39.0) * sh * 0.05 - _sway.x * 0.6
+	var local_vel: Vector3 = global_basis.inverse() * vel
+	var strafe_tilt: float = clampf(-local_vel.x * 0.011, -0.04, 0.04) if (on_floor and not climbing) else 0.0
+	var roll: float = sin(t * 39.0) * sh * 0.05 - _sway.x * 0.6 + strafe_tilt
 	if stun > 0.0:
 		roll += sin(stun * 18.0) * 0.08
 	camera.rotation.z = lerpf(camera.rotation.z, roll, minf(delta * 12.0, 1.0))
+	if light and light.visible:
+		light.light_energy = 1.62 + sin(t * 3.7) * 0.05 + sin(t * 7.3) * 0.025
 	_punch = move_toward(_punch, 0.0, delta * 0.35)
 	camera.rotation.x = pitch - _punch
 	camera.fov = lerpf(camera.fov, FOV + (9.0 if sprinting and walking else 0.0), minf(delta * 6.0, 1.0))
@@ -579,6 +586,21 @@ func solid_density(p: Vector3) -> float:
 		if w > 0.0:
 			d += w * _cell_solid(x0 + dx, r0 + dr, z0 + dz)
 	return d
+
+
+## If the body ever ends up inside the ground (a cell filled on top of it, a lag spike),
+## slide it to the nearest free spot instead of letting it fall through.
+func _unstick() -> void:
+	if not _overlaps(position):
+		return
+	for rad: float in [0.1, 0.2, 0.35, 0.5, 0.75, 1.0, 1.5]:
+		for o: Vector3 in [Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK,
+				Vector3(1, 1, 0), Vector3(-1, 1, 0), Vector3(0, 1, 1), Vector3(0, 1, -1), Vector3.DOWN]:
+			var q := position + o.normalized() * rad
+			if not _overlaps(q):
+				position = q
+				vel = Vector3.ZERO
+				return
 
 
 func _keep_eye_clear() -> void:

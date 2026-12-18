@@ -21,7 +21,11 @@ var shown_met := -1
 var shown_decor := -1
 var _decor: Node3D
 var _clouds: Array[Node3D] = []
+var _lantern_lights: Array[OmniLight3D] = []
+var _motes: CPUParticles3D
+var _mote_mat: StandardMaterial3D
 var grass: MultiMeshInstance3D
+var grass_mat: ShaderMaterial
 # where each spa decoration goes around the bath (offsets from BATH)
 const DECOR_SPOTS := {
 	&"lanterns": [Vector3(-2.8, 0, -2.4), Vector3(2.8, 0, -2.4), Vector3(-2.8, 0, 2.4), Vector3(2.8, 0, 2.4)],
@@ -80,33 +84,50 @@ func _ready() -> void:
 	_steam.initial_velocity_max = 0.5
 	_steam.scale_amount_min = 0.6
 	_steam.scale_amount_max = 1.4
-	var sm := SphereMesh.new()
-	sm.radius = 0.25
-	sm.height = 0.5
-	sm.radial_segments = 6
-	sm.rings = 3
+	var sm := QuadMesh.new()
+	sm.size = Vector2(0.85, 0.85)
 	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(1, 1, 1, 0.18)
+	smat.albedo_texture = Art.soft_puff()
+	smat.albedo_color = Color(1.0, 0.98, 0.94, 0.26)
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.vertex_color_use_as_albedo = true
 	sm.material = smat
+	var sgrad := Gradient.new()
+	sgrad.set_color(0, Color(1, 1, 1, 0.0))
+	sgrad.add_point(0.25, Color(1, 1, 1, 0.85))
+	sgrad.set_color(2, Color(1, 1, 1, 0.0))
+	_steam.color_ramp = sgrad
 	_steam.mesh = sm
 	add_child(_steam)
 	_place("sign", SIGN, -0.5)
 	obstacles.append([Vector2(SIGN.x, SIGN.z), 0.15])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 12
-	for p: Vector3 in [Vector3(-9, 0, -7), Vector3(25, 0, -6), Vector3(26, 0, 22), Vector3(-8, 0, 22), Vector3(12, 0, 24), Vector3(19, 0, 20), Vector3(-1, 0, -8)]:
+	var tree_spots: Array[Vector3] = [
+		Vector3(-9, 0, -7), Vector3(25, 0, -6), Vector3(26, 0, 22),
+		Vector3(-8, 0, 22), Vector3(12, 0, 24), Vector3(19, 0, 20),
+		Vector3(-1, 0, -8), Vector3(16, 0, -9), Vector3(27, 0, 4),
+		Vector3(3, 0, 24), Vector3(24, 0, 17), Vector3(-7, 0, -1),
+	]
+	for p: Vector3 in tree_spots:
 		var t := _place("tree", p, rng.randf() * TAU)
-		t.scale = Vector3.ONE * rng.randf_range(0.9, 1.4)
-		obstacles.append([Vector2(p.x, p.z), 0.35])
-	for i in 7:
-		_place("reeds", Vector3(-9.2 + rng.randf_range(-0.5, 0.5), 0, -6 + i * 4.5 + rng.randf_range(-1, 1)), rng.randf() * TAU)
-	for p: Vector3 in [Vector3(20, 0, -4), Vector3(-2, 0, 18), Vector3(26, 0, 14)]:
-		_place("rock", p, rng.randf() * TAU)
+		var sc: float = rng.randf_range(0.88, 1.45)
+		t.scale = Vector3(sc, sc * rng.randf_range(0.94, 1.12), sc)
+		obstacles.append([Vector2(p.x, p.z), 0.38 * sc])
+	for i in 12:
+		var r_n := _place("reeds", Vector3(-9.3 + rng.randf_range(-0.65, 0.55), 0, -8.0 + i * 2.9 + rng.randf_range(-0.8, 0.8)), rng.randf() * TAU)
+		r_n.scale = Vector3.ONE * rng.randf_range(0.85, 1.25)
+	for p: Vector3 in [Vector3(20, 0, -4), Vector3(-2, 0, 18), Vector3(26, 0, 14), Vector3(-8, 0, 16), Vector3(15, 0, 22)]:
+		var rk := _place("rock", p, rng.randf() * TAU)
+		var rsc: float = rng.randf_range(0.8, 1.25)
+		rk.scale = Vector3.ONE * rsc
+		obstacles.append([Vector2(p.x, p.z), 0.55 * rsc])
 	_build_fence()
 	_build_grass()
 	_build_clouds()
+	_build_motes()
 	var hills := model("hills")
 	hills.position = Vector3(8.0, 0.0, 8.0)
 	for mi in hills.find_children("*", "MeshInstance3D", true, false):
@@ -227,9 +248,9 @@ func _build_grass() -> void:
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_COLOR] = cols
 	tuft.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var gm := ShaderMaterial.new()
-	gm.shader = preload("res://shaders/grass.gdshader")
-	tuft.surface_set_material(0, gm)
+	grass_mat = ShaderMaterial.new()
+	grass_mat.shader = preload("res://shaders/grass.gdshader")
+	tuft.surface_set_material(0, grass_mat)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -280,7 +301,51 @@ func _build_clouds() -> void:
 		_clouds.append(c)
 
 
+func _build_motes() -> void:
+	_motes = CPUParticles3D.new()
+	_motes.position = Vector3(8.0, 2.2, 8.0)
+	_motes.amount = 42
+	_motes.lifetime = 8.0
+	_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_motes.emission_box_extents = Vector3(18.0, 2.0, 16.0)
+	_motes.gravity = Vector3(0.05, 0.02, 0.03)
+	_motes.initial_velocity_min = 0.06
+	_motes.initial_velocity_max = 0.22
+	_motes.spread = 180.0
+	_motes.scale_amount_min = 0.5
+	_motes.scale_amount_max = 1.25
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.08, 0.08)
+	_mote_mat = StandardMaterial3D.new()
+	_mote_mat.albedo_texture = Art.soft_sparkle()
+	_mote_mat.albedo_color = Color(1.0, 0.94, 0.68, 0.55)
+	_mote_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mote_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mote_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_mote_mat.vertex_color_use_as_albedo = true
+	qm.material = _mote_mat
+	var mgrad := Gradient.new()
+	mgrad.set_color(0, Color(1, 1, 1, 0.0))
+	mgrad.add_point(0.3, Color(1, 1, 1, 0.9))
+	mgrad.add_point(0.7, Color(1, 1, 1, 0.9))
+	mgrad.set_color(3, Color(1, 1, 1, 0.0))
+	_motes.color_ramp = mgrad
+	_motes.mesh = qm
+	add_child(_motes)
+
+
+func set_player_pos(p: Vector3) -> void:
+	if grass_mat:
+		grass_mat.set_shader_parameter("player_pos", p)
+
+
+func set_dusk(dusk: float) -> void:
+	if _mote_mat:
+		_mote_mat.albedo_color = Color(1.0, 0.95, 0.72, 0.45).lerp(Color(1.0, 0.85, 0.35, 0.92), dusk)
+
+
 func _build_decor() -> void:
+	_lantern_lights.clear()
 	for c in _decor.get_children():
 		c.queue_free()
 	for id: StringName in GameState.decor:
@@ -298,6 +363,7 @@ func _build_decor() -> void:
 				l.omni_range = 3.0
 				l.position = Vector3(0.42, 1.3, 0)
 				n.add_child(l)
+				_lantern_lights.append(l)
 	shown_decor = GameState.decor.size()
 
 
@@ -373,10 +439,15 @@ func refresh() -> void:
 
 
 func _process(delta: float) -> void:
+	var t_sec: float = Time.get_ticks_msec() / 1000.0
 	for c in _clouds:
 		c.position.x += delta * 0.8
 		if c.position.x > 140.0:
 			c.position.x = -120.0
+	for i in _lantern_lights.size():
+		var ll: OmniLight3D = _lantern_lights[i]
+		if is_instance_valid(ll):
+			ll.light_energy = 0.65 + sin(t_sec * 4.2 + float(i) * 1.9) * 0.08 + sin(t_sec * 8.7 + float(i)) * 0.03
 	if force_stage < 0 and (GameState.bath_stage != shown_stage or GameState.riders_met.size() != shown_met \
 			or GameState.decor.size() != shown_decor):
 		refresh()

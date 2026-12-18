@@ -526,12 +526,29 @@ func _final(li: int) -> void:
 	var lo := Vector3(lx, ly, lz) + Vector3(0.5, 0.5, 0.5)
 	g = g.clamp(lo, lo + Vector3.ONE)
 	var gn := nacc.normalized()
+	# the drawn wall never stands in front of the collision surface (solidness 0.5):
+	# smoothing pulls vertices into the open, so push them back until they sit on it
+	# (Newton steps along the field's own gradient, kept inside this dual cube: no spikes, no holes)
+	for it in 4:
+		var dd := _dens_local(g)
+		if dd >= 0.5:
+			break
+		var e := 0.05
+		var grad := Vector3(
+			_dens_local(g + Vector3(e, 0, 0)) - _dens_local(g - Vector3(e, 0, 0)),
+			_dens_local(g + Vector3(0, e, 0)) - _dens_local(g - Vector3(0, e, 0)),
+			_dens_local(g + Vector3(0, 0, e)) - _dens_local(g - Vector3(0, 0, e))) / (2.0 * e)
+		var gl := grad.length()
+		if gl < 0.05:
+			break
+		g += grad / gl * minf((0.5 - dd) / gl + 0.01, 0.3)
+		g = g.clamp(lo, lo + Vector3.ONE)
 	var wp := Vector3(g.x + (_ox_cache.x), -(g.y + _ox_cache.y), g.z + _ox_cache.z)
 	var nw := Vector3(gn.x, -gn.y, gn.z)
 	# organic bumps underground (the lawn stays flat to meet the garden)
 	var k := clampf((-wp.y - 0.6) / 1.4, 0.0, 1.0)
 	if k > 0.0:
-		wp += nw * (_noise.get_noise_3dv(wp) * 0.17 * k)
+		wp -= nw * (absf(_noise.get_noise_3dv(wp)) * 0.17 * k)
 	# soft occlusion from the solid fraction around the cube (stride-3 corners of a 4x4x4 block)
 	var f := 0
 	var tot := 0
@@ -550,6 +567,23 @@ func _final(li: int) -> void:
 
 
 var _ox_cache := Vector3.ZERO
+
+
+## Trilinear solidness of the chunk's local cell buffer at a grid-space point (cell l centred at l + 0.5).
+func _dens_local(g: Vector3) -> float:
+	var gx := g.x - 0.5
+	var gy := g.y - 0.5
+	var gz := g.z - 0.5
+	var x0 := clampi(int(floor(gx)), 0, SB - 2)
+	var y0 := clampi(int(floor(gy)), 0, SB - 2)
+	var z0 := clampi(int(floor(gz)), 0, SB - 2)
+	var fx := clampf(gx - x0, 0.0, 1.0)
+	var fy := clampf(gy - y0, 0.0, 1.0)
+	var fz := clampf(gz - z0, 0.0, 1.0)
+	var i0 := (y0 * SB + z0) * SB + x0
+	var a := lerpf(lerpf(_sb[i0], _sb[i0 + 1], fx), lerpf(_sb[i0 + SB * SB], _sb[i0 + SB * SB + 1], fx), fy)
+	var b := lerpf(lerpf(_sb[i0 + SB], _sb[i0 + SB + 1], fx), lerpf(_sb[i0 + SB * SB + SB], _sb[i0 + SB * SB + SB + 1], fx), fy)
+	return lerpf(a, b, fz)
 var QUAD_A := PackedInt32Array([0, 1, 2, 0, 2, 3])
 var QUAD_B := PackedInt32Array([0, 1, 3, 1, 2, 3])
 
@@ -676,6 +710,10 @@ func _process(delta: float) -> void:
 		_last_layer = layer
 		Events.layer_entered.emit(layer)
 		Audio.play_music(layer)
+		GameState.on_layer_lore(layer)
+	if d != _lore_depth:
+		_lore_depth = d
+		GameState.on_depth_lore(d)
 	if d >= 2:
 		_underground = true
 	elif _underground and not below_ground and player.on_floor:
@@ -688,9 +726,15 @@ func _process(delta: float) -> void:
 	dust.emitting = below
 	dust.global_position = player.position
 	_flash = maxf(_flash - delta * 2.0, 0.0)
+	var dusk_now: float = dusk_amount()
+	if hub and hub.visible:
+		hub.set_player_pos(player.position)
+		hub.set_dusk(dusk_now)
 	var smat := screen_fx.material as ShaderMaterial
+	var surf_k: float = 1.0 - clampf(-player.position.y / 12.0, 0.0, 1.0)
 	smat.set_shader_parameter("underwater", 1.0 if player.head_in_water() else 0.0)
-	smat.set_shader_parameter("vignette", lerpf(0.25, 0.6, clampf(-player.position.y / 20.0, 0.0, 1.0)))
+	smat.set_shader_parameter("vignette", lerpf(0.22, 0.58, clampf(-player.position.y / 20.0, 0.0, 1.0)))
+	smat.set_shader_parameter("warmth", (0.03 + dusk_now * 0.07) * surf_k)
 	smat.set_shader_parameter("flash", _flash)
 	_update_prompt()
 	_auto_quality(delta)
@@ -699,6 +743,24 @@ func _process(delta: float) -> void:
 	if _spring_done:
 		_spring_done = false
 		interact.emit("spring")
+
+
+# Per-layer air: [fog colour, ambient colour, lantern colour, saturation, contrast]
+const ATMOS := [
+	[Color(0.05, 0.035, 0.022), Color(0.22, 0.16, 0.11), Color(1.0, 0.84, 0.58), 1.06, 1.05],   # mud: warm earth
+	[Color(0.07, 0.03, 0.02), Color(0.26, 0.13, 0.09), Color(1.0, 0.78, 0.55), 1.12, 1.06],    # clay: terracotta
+	[Color(0.035, 0.04, 0.022), Color(0.17, 0.17, 0.1), Color(1.0, 0.88, 0.6), 1.02, 1.08],    # roots: mossy amber
+	[Color(0.07, 0.055, 0.03), Color(0.25, 0.2, 0.13), Color(1.0, 0.9, 0.66), 1.0, 1.05],      # gravel/sandstone: dust
+	[Color(0.05, 0.052, 0.05), Color(0.2, 0.2, 0.19), Color(0.95, 0.95, 0.9), 0.9, 1.1],       # limestone: pale bone
+	[Color(0.02, 0.05, 0.075), Color(0.13, 0.21, 0.28), Color(0.78, 0.9, 1.0), 1.05, 1.08],    # river: deep teal
+	[Color(0.06, 0.018, 0.01), Color(0.22, 0.09, 0.06), Color(1.0, 0.66, 0.45), 1.15, 1.12],   # basalt: embers
+]
+var _atmo_fog := Color(0.05, 0.035, 0.022)
+var _atmo_amb := Color(0.22, 0.16, 0.11)
+var _atmo_lamp := Color(1.0, 0.84, 0.58)
+var _atmo_sat := 1.0
+var _lore_depth := -1
+var _atmo_con := 1.0
 
 
 func _update_light(delta: float) -> void:
@@ -714,15 +776,23 @@ func _update_light(delta: float) -> void:
 	sky_mat.sky_horizon_color = Color("bcd8ee").lerp(Color("f0a070"), dusk)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 	sun.light_color = Color(1.0, 0.95, 0.85).lerp(Color(1.0, 0.6, 0.35), dusk)
-	var layer_col := Color(0.06, 0.05, 0.05)
-	if _depth_smooth > 1.0:
-		var def: Dictionary = Content.LAYERS[Content.layer_for_depth(int(_depth_smooth))]
-		var tint: Color = def.get("tint", Color(0.3, 0.25, 0.2))
-		layer_col = tint.darkened(0.7)
-	env.ambient_light_color = surface.lerp(layer_col, k)
-	env.ambient_light_energy = lerpf(0.55, 0.6, k)
+	# every layer has its own air: fog, ambient, lantern tone and colour grading, blended as you descend
+	var li := Content.layer_for_depth(int(maxf(_depth_smooth, 0.0)))
+	var at: Array = ATMOS[clampi(li, 0, ATMOS.size() - 1)]
+	var bk := minf(delta * 1.2, 1.0)
+	_atmo_fog = _atmo_fog.lerp(at[0], bk)
+	_atmo_amb = _atmo_amb.lerp(at[1], bk)
+	_atmo_lamp = _atmo_lamp.lerp(at[2], bk)
+	_atmo_sat = lerpf(_atmo_sat, float(at[3]), bk)
+	_atmo_con = lerpf(_atmo_con, float(at[4]), bk)
+	env.ambient_light_color = surface.lerp(_atmo_amb, k)
+	env.ambient_light_energy = lerpf(0.55, 0.62, k)
 	sun.light_energy = lerpf(0.9, 0.0, clampf((_depth_smooth - 1.0) / 10.0, 0.0, 1.0))
-	env.fog_light_color = Color(0.72, 0.8, 0.9).lerp(Color(0.9, 0.6, 0.45), dusk).lerp(Color(0.01, 0.01, 0.012), k)
+	env.fog_light_color = Color(0.72, 0.8, 0.9).lerp(Color(0.9, 0.6, 0.45), dusk).lerp(_atmo_fog, k)
+	player.light.light_color = Color(1.0, 0.86, 0.6).lerp(_atmo_lamp, k)
+	env.adjustment_enabled = true
+	env.adjustment_saturation = lerpf(1.08 - dusk * 0.05, _atmo_sat, k)
+	env.adjustment_contrast = lerpf(1.04, _atmo_con, k)
 	env.fog_density = lerpf(0.0026, 0.065, k)
 	# no sky reflections in the tunnels (glossy claws and gems would mirror a sky that is not there)
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if k > 0.3 else Environment.REFLECTION_SOURCE_BG
@@ -756,7 +826,9 @@ func apply_quality() -> void:
 	var ultra := adv and q == 3
 	env.ssao_enabled = ultra
 	env.ssil_enabled = ultra
-	env.sdfgi_enabled = false
+	# Ultra = the full Vulkan engine: real-time global illumination, reflections, volumetric fog
+	env.sdfgi_enabled = ultra
+	env.ssr_enabled = ultra
 	env.volumetric_fog_enabled = ultra
 	if ultra:
 		vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -769,6 +841,12 @@ func apply_quality() -> void:
 		env.sdfgi_cascades = 4
 		env.sdfgi_min_cell_size = 0.2
 		env.sdfgi_energy = 1.0
+		env.sdfgi_bounce_feedback = 0.5
+		env.sdfgi_read_sky_light = true
+		env.ssr_max_steps = 48
+		env.ssr_fade_in = 0.2
+		env.ssr_fade_out = 2.5
+		env.ssr_depth_tolerance = 0.3
 		env.volumetric_fog_density = 0.01
 		env.volumetric_fog_gi_inject = 0.6
 		env.volumetric_fog_length = 48.0
@@ -780,8 +858,8 @@ func apply_quality() -> void:
 		RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 		player.light.shadow_enabled = true
 	else:
-		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-		sun.light_angular_distance = 0.0
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX if hi else Environment.TONE_MAPPER_FILMIC
+		sun.light_angular_distance = 0.8 if hi else 0.0
 		player.light.shadow_enabled = false
 	if sharpen:
 		sharpen.visible = hi and not ultra
@@ -827,6 +905,23 @@ var target_damage := 0.0     # 0..1 progress of the aimed cell (read by the HUD 
 var target_state := 0        # 0 nothing, 1 diggable, 2 too hard / unbreakable
 var hits := 0                # counters the HUD watches for hit markers
 var breaks := 0
+var crits := 0
+const CRIT_CHANCE := 0.1
+var _streak_n := 0
+var _streak_last := -10.0
+
+
+## Digging without stopping pays: every 10 blocks in a streak drop a little bag of yuzus.
+func _streak_reward() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	_streak_n = _streak_n + 1 if now - _streak_last < 2.2 else 1
+	_streak_last = now
+	if _streak_n % 10 == 0:
+		var layer := maxi(Content.layer_for_depth(player.depth()), 0)
+		var bonus := (3 + layer * 4) * (_streak_n / 10)
+		GameState.add_yuzu(bonus)
+		juice.yuzu_burst(player.global_position + (-player.camera.global_basis.z) * 0.8, mini(bonus, 12))
+		Events.toast.emit(tr("TOAST_STREAK") % [_streak_n, bonus], 1)
 var blocks := 0
 
 
@@ -1108,6 +1203,13 @@ func try_dig(c: Vector3i, underwater: bool) -> void:
 		_toast("TOAST_NO_STAMINA")
 		return
 	var power := GameState.dig_power() * (0.5 if underwater else 1.0)
+	# critical hit: one swipe in ten lands twice as hard, with a chime and golden sparks
+	if randf() < CRIT_CHANCE:
+		power *= 2.0
+		crits += 1
+		Audio.play("crit", randf_range(0.95, 1.08), -7.0)
+		player.shake(0.07)
+		juice.sparks(VoxelGrid.cell_center(c), (player.camera.global_position - VoxelGrid.cell_center(c)).normalized())
 	_hit_cell(c, power, true)
 	# wide claws: the same swipe also hits the cells around the target, across the view
 	var wide := int(Content.upgrade_value(&"wide", GameState.level(&"wide")))
@@ -1160,6 +1262,7 @@ func _hit_cell(c: Vector3i, power: float, main_hit: bool) -> void:
 			mark_dirty_cell(c.x, c.y, c.z)
 			if main_hit:
 				breaks += 1
+				_streak_reward()
 				if player.has_method("on_break"):
 					player.on_break()
 				Audio.play("break", randf_range(0.9, 1.1), -3.0)

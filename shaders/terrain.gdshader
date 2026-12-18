@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // Smooth organic terrain, textured triplanar in world space so nothing reads as blocks.
 // UV2 = the triangle's two material layers (A, B); UV.x = weight of B at this vertex; COLOR = occlusion.
 // Albedo alpha = 1 - glow (lava, embers). Normal map alpha = roughness.
@@ -128,22 +128,30 @@ void fragment() {
 	vec3 q = abs(wpos - target_pos) - vec3(0.3);
 	float d = length(max(q, vec3(0.0)));
 	float mask = 1.0 - smoothstep(0.12, 0.42, d);
+	// subtle subterranean moisture: deeper rock and earth catch warm lantern highlights
+	float damp = smoothstep(-2.0, -22.0, wpos.y) * 0.32;
+	rough = mix(rough, max(rough * 0.48, 0.2), damp);
+	col *= mix(1.0, 0.88, damp);
 	if (mask > 0.0) {
-		col += vec3(0.07, 0.06, 0.04) * mask * target_amt;
+		col += vec3(0.09, 0.075, 0.045) * mask * target_amt;
 		if (crack_amt > 0.0) {
 			float e = crack_lines(wpos * 3.2);
 			float line = 1.0 - smoothstep(0.02, 0.06 + 0.1 * crack_amt, e);
 			float grow = smoothstep(0.0, 1.0, crack_amt * 1.4) * mask;
-			col *= 1.0 - line * grow * 0.85;
+			col *= 1.0 - line * grow * 0.88;
 		}
 	}
 	// seen from inside the ground (a camera brushing a wall): solid dark earth, never the sky
-	if (!FRONT_FACING) {
+	// (judged by the terrain's own normal, not the triangle winding, so a flipped triangle is drawn normally)
+	if (dot(n, CAMERA_POSITION_WORLD - wpos) < -0.02) {
 		col = a.rgb * 0.08;
 		wn = -n;
 	}
+	vec3 view_n = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	float rim = pow(1.0 - clamp(dot(view_n, VIEW), 0.0, 1.0), 3.4);
+	col += col * rim * 0.18;
 	ALBEDO = col;
-	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	NORMAL = view_n;
 	ROUGHNESS = rough;
 	SPECULAR = 0.35;
 	EMISSION = a.rgb * (1.0 - a.a) * glow_energy;

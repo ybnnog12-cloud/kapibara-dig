@@ -33,6 +33,7 @@ var decor: Array[StringName] = []
 var cells_dug := 0
 var chapter := 0
 var chapter_spoken := false
+var lore_seen: Array[String] = []   # layer thoughts and ground echoes already heard
 # seasons (prestige): kept across seasons
 var season := 0
 var amber := 0
@@ -68,6 +69,7 @@ func new_game(p_slot: int, p_seed: int) -> void:
 	decor = []
 	cells_dug = 0
 	chapter = 0
+	lore_seen.clear()
 	chapter_spoken = false
 	season = 0
 	amber = 0
@@ -639,6 +641,7 @@ func _to_dict_raw() -> Dictionary:
 		"cells_dug": cells_dug,
 		"chapter": chapter,
 		"chapter_spoken": chapter_spoken,
+		"lore": lore_seen.duplicate(),
 		"season": season,
 		"amber": amber,
 		"talents": _talents_dict(),
@@ -721,6 +724,9 @@ func from_dict(d: Dictionary) -> void:
 	season_earned = maxi(0, int(d.get("season_earned", yuzu_earned if season == 0 else 0)))
 	chapter = clampi(int(d.get("chapter", 0)), 0, Content.STORY.size() - 1)
 	chapter_spoken = bool(d.get("chapter_spoken", false))
+	lore_seen.clear()
+	for v: Variant in (d.get("lore", []) if d.get("lore", []) is Array else []):
+		lore_seen.append(str(v))
 	story_tick(true)
 	world_diff = d.get("dug", []) if d.get("dug", []) is Array else []
 	world_water = d.get("water", []) if d.get("water", []) is Array else []
@@ -732,3 +738,30 @@ func _to_strings(a: Array) -> Array:
 	for s: Variant in a:
 		out.append(String(s))
 	return out
+
+
+# ---------------- lore: layer thoughts and ground echoes ----------------
+
+func _lore_once(key: String, lines: Array) -> void:
+	if lore_seen.has(key):
+		return
+	lore_seen.append(key)
+	for line: Array in lines:
+		Events.dialogue.emit(StringName(line[0]), String(line[1]))
+
+
+func on_layer_lore(layer: int) -> void:
+	if not playing or layer < 0 or layer >= Content.LAYER_LORE.size():
+		return
+	_lore_once("L%d" % layer, Content.LAYER_LORE[layer])
+
+
+func on_depth_lore(d: int) -> void:
+	if not playing or season >= Content.ECHOES.size():
+		return
+	for e: Array in Content.ECHOES[season]:
+		if d >= int(e[0]):
+			var key := "E%d_%d" % [season, int(e[0])]
+			if not lore_seen.has(key):
+				_lore_once(key, [[e[1], e[2]]])
+				return

@@ -242,7 +242,22 @@ const SPEAKERS := {
 	&"tula": {"col": Color("9bc26a"), "icon": &"turtle"}, &"pipo": {"col": Color("f6d65a"), "icon": &"duckling"},
 	&"bruno": {"col": Color("c9a0d8"), "icon": &"mole"}, &"voice": {"col": Color("b9b0a8")},
 	&"sauce": {"col": Color("9fd39a")},
+	&"kapi": {"col": Color("f2c14e"), "icon": &"capybara"},
 }
+
+## Kapi's own thoughts the first time she reaches each layer.
+const LAYER_LORE: Array = [
+	[["kapi", "LORE_L0"]], [["kapi", "LORE_L1"]], [["kapi", "LORE_L2"]], [["kapi", "LORE_L3"]],
+	[["kapi", "LORE_L4"]], [["kapi", "LORE_L5"]], [["kapi", "LORE_L6"]],
+]
+
+## Echoes heard through the ground, per season: [depth, speaker, key].
+## Winter: Bruno, lost below. Spring: the Old Willow through its roots. Summer: the river itself.
+const ECHOES: Array = [
+	[[15, "voice", "ECHO_0A"], [60, "voice", "ECHO_0B"], [140, "voice", "ECHO_0C"], [230, "voice", "ECHO_0D"]],
+	[[40, "sauce", "ECHO_1A"], [160, "sauce", "ECHO_1B"], [290, "sauce", "ECHO_1C"]],
+	[[50, "voice", "ECHO_2A"], [170, "voice", "ECHO_2B"], [300, "voice", "ECHO_2C"]],
+]
 
 
 var RIDERS: Array[Dictionary] = [

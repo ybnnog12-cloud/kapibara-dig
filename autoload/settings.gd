@@ -51,6 +51,7 @@ var language := ""
 const FPS_CHOICES := [30, 60, 100, 120, 240, 0]   # 0 = unlimited
 var fps_limit := 60
 var show_fps := false
+var engine_checked := false   # the first launch already picked the engine for this computer
 var binds: Dictionary = {}   # action -> primary keycode (rebindable)
 var player_name := ""     # shown to other players online
 var last_ip := "127.0.0.1"
@@ -178,6 +179,7 @@ func save() -> void:
 	cf.set_value("video", "quality_auto", quality_auto)
 	cf.set_value("video", "fps_limit", fps_limit)
 	cf.set_value("video", "show_fps", show_fps)
+	cf.set_value("video", "engine_checked", engine_checked)
 	cf.set_value("general", "language", language)
 	cf.set_value("net", "name", player_name)
 	cf.set_value("net", "last_ip", last_ip)
@@ -202,6 +204,7 @@ func _load() -> void:
 	if fps_limit not in FPS_CHOICES:
 		fps_limit = 60
 	show_fps = bool(cf.get_value("video", "show_fps", show_fps))
+	engine_checked = bool(cf.get_value("video", "engine_checked", engine_checked))
 	language = str(cf.get_value("general", "language", ""))
 	player_name = str(cf.get_value("net", "name", "")).strip_edges().left(16)
 	last_ip = str(cf.get_value("net", "last_ip", last_ip)).strip_edges().left(64)
@@ -223,9 +226,43 @@ static func advanced_engine() -> bool:
 
 
 func _override_path() -> String:
-	if OS.has_feature("template"):
+	# from the project folder: next to project.godot; packaged (.pck + runtime): next to the executable
+	var res_dir := ProjectSettings.globalize_path("res://")
+	if OS.has_feature("template") or res_dir == "" or not FileAccess.file_exists(res_dir.path_join("project.godot")):
 		return OS.get_executable_path().get_base_dir().path_join("override.cfg")
 	return ProjectSettings.globalize_path("res://override.cfg")
+
+
+## A dedicated graphics card that can carry the full Vulkan engine (global illumination, volumetric fog...).
+static func strong_gpu() -> bool:
+	var vendor := RenderingServer.get_video_adapter_vendor().to_lower()
+	var gname := RenderingServer.get_video_adapter_name().to_lower()
+	if "nvidia" in vendor or "nvidia" in gname or "geforce" in gname or "quadro" in gname:
+		return true
+	if " rx " in " " + gname + " " or "radeon pro" in gname or "radeon rx" in gname:
+		return true
+	if "arc" in gname.split(" ") and "intel" in (vendor + gname):
+		return true
+	return false
+
+
+## First launch: on a strong card switch to the full engine at Ultra (needs one restart).
+## Returns true if the game is restarting.
+func first_run_engine() -> bool:
+	if engine_checked or DisplayServer.get_name() == "headless" or not OS.get_cmdline_user_args().is_empty():
+		return false
+	engine_checked = true
+	var strong := strong_gpu()
+	print("GPU: %s / %s -> %s" % [RenderingServer.get_video_adapter_vendor(), RenderingServer.get_video_adapter_name(), "Ultra (Vulkan)" if strong else "light engine"])
+	if strong and quality_auto:
+		quality = 3
+		quality_auto = false
+		save()
+		if set_renderer_for(3):
+			restart()
+			return true
+	save()
+	return false
 
 
 ## Writes override.cfg so the next start uses the right renderer. True if a restart is needed.
@@ -243,5 +280,6 @@ func set_renderer_for(q: int) -> bool:
 
 
 func restart() -> void:
-	OS.set_restart_on_exit(true, OS.get_cmdline_user_args())
+	# all the arguments, not only the user ones: the packaged game needs its --main-pack again
+	OS.set_restart_on_exit(true, OS.get_cmdline_args())
 	get_tree().quit()

@@ -20,6 +20,7 @@ var _yuzu: Label
 var _yuzu_box: Control
 var _yuzu_shown := 0.0
 var _players: VBoxContainer
+var _vitals_panel: PanelContainer
 var _stam: ProgressBar
 var _stam_val: Label
 var _bag: ProgressBar
@@ -75,6 +76,8 @@ var _streak_t := 0.0
 var _streak_l: Label
 var _fps_l: Label
 var _gauge_t := 0.0
+var _seen_crits := 0
+var _crit_l: Label
 
 
 func _ready() -> void:
@@ -160,6 +163,7 @@ func _build_status() -> void:
 
 func _build_vitals() -> void:
 	var p := PanelContainer.new()
+	_vitals_panel = p
 	p.theme_type_variation = "Hud"
 	p.position = Vector2(10, 360 - 10 - 58)
 	p.custom_minimum_size = Vector2(158, 0)
@@ -338,6 +342,13 @@ func _build_center() -> void:
 	_cross.position = Vector2(320, 180)
 	_cross.draw.connect(_draw_cross)
 	add_child(_cross)
+
+	_crit_l = UiKit.outlined(UiKit.heading(tr("HUD_CRIT"), 13, UiKit.GOLD, HORIZONTAL_ALIGNMENT_CENTER), 4)
+	_crit_l.position = Vector2(260, 200)
+	_crit_l.size = Vector2(120, 20)
+	_crit_l.pivot_offset = Vector2(60, 10)
+	_crit_l.modulate.a = 0.0
+	add_child(_crit_l)
 
 	_fps_l = UiKit.outlined(UiKit.label("", 8, UiKit.GOOD), 3)
 	_fps_l.position = Vector2(596, 348)
@@ -648,6 +659,17 @@ func _process(delta: float) -> void:
 				_streak_l.add_theme_color_override("font_color", UiKit.GOLD.lerp(Color("ff8a4c"), hot))
 				if _streak % 10 == 0:
 					Audio.play("buy", 1.0 + minf(_streak / 100.0, 0.5), -10.0)
+		var cr: int = world.get("crits")
+		if cr != _seen_crits:
+			_seen_crits = cr
+			_crit_l.text = tr("HUD_CRIT")
+			_crit_l.modulate.a = 1.0
+			_crit_l.scale = Vector2.ONE * 1.6
+			_crit_l.rotation = randf_range(-0.12, 0.12)
+			var tw := _crit_l.create_tween().set_parallel(true)
+			tw.tween_property(_crit_l, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tw.tween_property(_crit_l, "position:y", 192.0, 0.6).from(200.0)
+			tw.tween_property(_crit_l, "modulate:a", 0.0, 0.35).set_delay(0.35)
 		if k != _seen_blocks:
 			_seen_blocks = k
 			_block_t = 1.0
@@ -692,6 +714,11 @@ func _process(delta: float) -> void:
 		if _bag_fill.bg_color != bc:
 			_bag_fill.bg_color = bc
 			_bag_val.add_theme_color_override("font_color", UiKit.BAD if full else UiKit.INK)
+		if _vitals_panel:
+			var calm_surface: bool = (world != null and world.player != null and world.player.position.y > -0.4) \
+				and GameState.stamina >= GameState.max_stamina() * 0.98 and GameState.bag_count() == 0
+			var target_a: float = 0.68 if calm_surface else 1.0
+			_vitals_panel.modulate.a = lerpf(_vitals_panel.modulate.a, target_a, minf(delta * 5.0, 1.0))
 	# chat lines fade out after a while
 	for c in _chat_box.get_children():
 		var age: float = float(c.get_meta("age", 0.0)) + delta
@@ -712,8 +739,9 @@ func _draw_cross() -> void:
 	elif state == 0:
 		col = Color(1, 1, 1, 0.45)
 	var shadow := Color(0, 0, 0, 0.35)
-	# ticks spread on each hit, then settle back; a blocked hit shudders
-	var gap := (2.5 if state == 1 else 3.5) + _hit_t * 3.0 + _block_t * 2.0
+	# ticks breathe softly on diggable ground, spread on each hit, and shudder when blocked
+	var breath: float = sin(_t * 3.5) * 0.35 if state == 1 else 0.0
+	var gap: float = (2.4 + breath if state == 1 else 3.6) + _hit_t * 3.2 + _block_t * 2.0
 	var shake := Vector2(sin(_t * 90.0), 0.0) * _block_t * 1.5
 	for d: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
 		_cross.draw_line(shake + d * gap, shake + d * (gap + 3.5), shadow, 2.4, true)

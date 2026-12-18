@@ -34,10 +34,10 @@ void fragment() {
 		discard;
 	}
 	vec3 base = texture(albedo_tex, UV).rgb * tint.rgb;
-	ALBEDO = base * mix(0.55, 1.18, shell);
+	ALBEDO = base * mix(0.5, 1.22, shell);
 	ROUGHNESS = roughness_v;
-	SPECULAR = 0.25;
-	// soft rim so the silhouette glows a little like real fur against the light
-	RIM = 0.35;
-	RIM_TINT = 0.6;
+	SPECULAR = 0.28;
+	// soft rim so the silhouette glows like sunlit fur
+	RIM = 0.44;
+	RIM_TINT = 0.68;
 }

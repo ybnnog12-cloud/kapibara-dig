@@ -121,6 +121,8 @@ func _build_sfx() -> void:
 	# break: crumble
 	_sfx["break"] = _wav(_noise_burst(rng, 0.22, 0.45, 260.0), RATE)
 	# clang: hard rock, metallic ping
+	# critical hit: a bright metallic chime over a heavy thud
+	_sfx["crit"] = _wav(_tone([660.0, 990.0, 1485.0], 0.22, 0.32, 14.0), RATE)
 	_sfx["clang"] = _wav(_tone([880.0, 1320.0], 0.18, 0.35, 30.0), RATE)
 	# pickup: rising blip
 	_sfx["pickup"] = _wav(_sweep(520.0, 1040.0, 0.12, 0.3), RATE)

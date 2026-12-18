@@ -89,7 +89,7 @@ func build() -> void:
 		i += 1
 	for c: Control in [kicker, logo, dig, tag]:
 		UiKit.pop_in(c, 0.1)
-	var ver := UiKit.label("v2.6  ·  Godot + Blender", 8, UiKit.DIM)
+	var ver := UiKit.label("v3.0  ·  Godot + Blender", 8, UiKit.DIM)
 	ver.position = Vector2(40, 340)
 	add_child(ver)
 	var hint := UiKit.label(tr("TITLE_HINT"), 8, Color(UiKit.INK, 0.6), HORIZONTAL_ALIGNMENT_RIGHT)

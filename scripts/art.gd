@@ -58,14 +58,21 @@ static func terrain_arrays() -> Array:
 		return _cache["terrain_arrays"]
 	var out := []
 	for path: String in ["res://assets/textures/terrain_albedo.png", "res://assets/textures/terrain_normal.png"]:
-		var src: Image = (load(path) as Texture2D).get_image()
+		# imported as a plain Image: no needless copy of the whole atlas on the GPU
+		var res: Resource = load(path)
+		var src: Image = res as Image if res is Image else (res as Texture2D).get_image()
+		src = src.duplicate() as Image
 		src.decompress()
 		src.convert(Image.FORMAT_RGBA8)
 		var size := src.get_height() / VARIANTS
+		# low quality (weak integrated GPUs): half-size tiles, a quarter of the memory
+		var want := size if Settings.quality >= 1 or size <= 256 else size / 2
 		var layers: Array[Image] = []
 		for t in Content.TILE_COUNT:
 			for v in VARIANTS:
 				var img := src.get_region(Rect2i(t * size, v * size, size, size))
+				if want != size:
+					img.resize(want, want, Image.INTERPOLATE_LANCZOS)
 				img.generate_mipmaps()
 				layers.append(img)
 		var arr := Texture2DArray.new()

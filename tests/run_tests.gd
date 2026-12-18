@@ -32,6 +32,7 @@ func _ready() -> void:
 	test_smooth_terrain()
 	test_story()
 	test_seasons()
+	test_lore()
 	print("\n%d passed, %d failed" % [_passes, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -423,6 +424,16 @@ func test_player() -> void:
 			p._keep_eye_clear()
 			worst = maxf(worst, p.solid_density(p.camera.global_position))
 	check(worst <= 0.42, "eye stays out of the smooth terrain in a shaft (%.2f, unguarded %.2f)" % [worst, worst_raw])
+	# the body fits a one-cell tunnel in every direction (it used to only just fit, and stuck or slipped)
+	var tunnel_free := true
+	for k in 8:
+		var q := Vector3(4.5 + k * 0.5, -30.5, 4.5)
+		for x in range(3, 10):
+			g.cells[g.idx_of(x, 30, 4)] = 0
+		p._nb_dirty = true
+		if p._overlaps(q):
+			tunnel_free = false
+	check(tunnel_free, "the capybara fits a 1x1 tunnel")
 	p.rotation.y = 0.0
 	p.camera.position = Vector3(0, p.EYE, 0)
 	# climb back up the shaft, leaning west to step out at the top
@@ -602,7 +613,36 @@ func test_smooth_terrain() -> void:
 				axis_faces += 1
 	check(ok and floor_pts > 4, "smooth terrain: floor matches the collision floor (%d pts)" % floor_pts)
 	check(mi != null and axis_faces < mi.mesh.surface_get_array_len(0) / 4, "smooth terrain: surfaces are rounded, not cube faces")
+	# no drawn wall may stand in the open space the body can occupy (that is how you saw through)
+	var worst_open := 1.0
+	if mi:
+		var vs: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for v in vs:
+			worst_open = minf(worst_open, _density(g, v))
+	check(worst_open >= 0.45, "smooth terrain: drawn surface never in front of the collision surface (min %.2f)" % worst_open)
 	w.free()
+
+
+## Trilinear solidness over cell centres (the collision field), for tests.
+func _density(g: VoxelGrid, p: Vector3) -> float:
+	var gx := p.x - 0.5
+	var gr := -p.y - 0.5
+	var gz := p.z - 0.5
+	var x0 := int(floor(gx))
+	var r0 := int(floor(gr))
+	var z0 := int(floor(gz))
+	var d := 0.0
+	for i in 8:
+		var dx := i & 1
+		var dr := (i >> 1) & 1
+		var dz := (i >> 2) & 1
+		var wgt := ((gx - x0) if dx else 1.0 - (gx - x0)) * ((gr - r0) if dr else 1.0 - (gr - r0)) * ((gz - z0) if dz else 1.0 - (gz - z0))
+		var x := x0 + dx
+		var r := r0 + dr
+		var z := z0 + dz
+		var solid := r >= 0 and (x < 0 or z < 0 or x >= g.p or z >= g.p or r >= g.depth or g.is_solid(x, r, z))
+		d += wgt * (1.0 if solid else 0.0)
+	return d
 
 
 func test_story() -> void:
@@ -685,3 +725,37 @@ func test_seasons() -> void:
 		for i in 6:
 			all_ok = all_ok and I18n.has_key("%s_%d" % [pre, i + 1])
 	check(all_ok, "season: relic, talent and ending texts exist")
+
+
+func test_lore() -> void:
+	section("lore")
+	GameState.new_game(3, 78)
+	GameState.playing = true
+	var heard: Array = []
+	var cb := func(spk: StringName, key: String) -> void: heard.append([spk, key])
+	Events.dialogue.connect(cb)
+	GameState.on_layer_lore(2)
+	GameState.on_layer_lore(2)
+	check(heard.size() == 1 and String(heard[0][1]) == "LORE_L2", "lore: a layer's thought plays once (%d)" % heard.size())
+	heard.clear()
+	GameState.on_depth_lore(200)
+	GameState.on_depth_lore(200)
+	check(heard.size() == 2, "lore: echoes play one at a time as depth passes them (%d)" % heard.size())
+	var d := GameState.to_dict()
+	GameState.from_dict(d)
+	check(GameState.lore_seen.size() == 3, "lore: heard lines survive save and load (%d)" % GameState.lore_seen.size())
+	var ok := true
+	for loc: String in ["es", "en"]:
+		TranslationServer.set_locale(loc)
+		for layer: Array in Content.LAYER_LORE:
+			for line: Array in layer:
+				if tr(String(line[1])) == String(line[1]):
+					ok = false
+		for season: Array in Content.ECHOES:
+			for e: Array in season:
+				if tr(String(e[2])) == String(e[2]) or not Content.SPEAKERS.has(StringName(e[1])):
+					ok = false
+	TranslationServer.set_locale(Settings.language)
+	check(ok, "lore: every thought and echo is translated and has a speaker")
+	Events.dialogue.disconnect(cb)
+	GameState.playing = false
